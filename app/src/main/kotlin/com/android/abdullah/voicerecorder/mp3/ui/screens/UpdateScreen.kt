@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -24,7 +25,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.android.abdullah.voicerecorder.mp3.R
 import com.android.abdullah.voicerecorder.mp3.model.GitHubReleaseInfo
 import com.android.abdullah.voicerecorder.mp3.model.UpdateUiState
+import com.android.abdullah.voicerecorder.mp3.ui.components.MarkdownViewer
 import com.android.abdullah.voicerecorder.mp3.ui.theme.AmberMeter
 import com.android.abdullah.voicerecorder.mp3.ui.theme.CyanAccent
 import com.android.abdullah.voicerecorder.mp3.ui.theme.EmeraldClean
@@ -76,6 +77,7 @@ import kotlin.math.roundToInt
 fun UpdateScreen(
     updateState: UpdateUiState,
     onBack: () -> Unit,
+    onUpdateLater: () -> Unit = onBack,
     onCheckAgain: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -119,7 +121,7 @@ fun UpdateScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.update_later_button)
+                            contentDescription = stringResource(R.string.action_back)
                         )
                     }
                 },
@@ -168,7 +170,6 @@ fun UpdateScreen(
                     is UpdateUiState.UpToDate -> {
                         UpToDateCard(
                             currentVersion = updateState.currentVersion,
-                            latestVersion = updateState.latestVersion,
                             onCheckAgain = onCheckAgain,
                             onBack = onBack
                         )
@@ -182,6 +183,7 @@ fun UpdateScreen(
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
+                            onUpdateLater = onUpdateLater,
                             onRequestUnknownSourcePermission = onRequestUnknownSourcePermission,
                             modifier = Modifier.weight(1f)
                         )
@@ -195,6 +197,7 @@ fun UpdateScreen(
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
+                            onUpdateLater = onUpdateLater,
                             onRequestUnknownSourcePermission = onRequestUnknownSourcePermission,
                             modifier = Modifier.weight(1f)
                         )
@@ -208,6 +211,7 @@ fun UpdateScreen(
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
+                            onUpdateLater = onUpdateLater,
                             onRequestUnknownSourcePermission = onRequestUnknownSourcePermission,
                             modifier = Modifier.weight(1f)
                         )
@@ -221,6 +225,7 @@ fun UpdateScreen(
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
+                            onUpdateLater = onUpdateLater,
                             onRequestUnknownSourcePermission = onRequestUnknownSourcePermission,
                             modifier = Modifier.weight(1f)
                         )
@@ -235,6 +240,7 @@ fun UpdateScreen(
                                 onDownloadUpdate = onDownloadUpdate,
                                 onCancelDownload = onCancelDownload,
                                 onInstallNow = onInstallNow,
+                                onUpdateLater = onUpdateLater,
                                 onRequestUnknownSourcePermission = onRequestUnknownSourcePermission,
                                 modifier = Modifier.weight(1f)
                             )
@@ -284,7 +290,6 @@ private fun CheckingUpdatesCard() {
 @Composable
 private fun UpToDateCard(
     currentVersion: String,
-    latestVersion: String?,
     onCheckAgain: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -321,13 +326,8 @@ private fun UpToDateCard(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = RoundedCornerShape(999.dp)
             ) {
-                val versionSummary = if (!latestVersion.isNullOrBlank()) {
-                    "Installed: v$currentVersion • Latest: v$latestVersion"
-                } else {
-                    "Installed: v$currentVersion"
-                }
                 Text(
-                    text = versionSummary,
+                    text = stringResource(R.string.update_version_label, currentVersion),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -343,7 +343,7 @@ private fun UpToDateCard(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text(stringResource(R.string.update_later_button))
+                    Text(stringResource(R.string.update_close_button))
                 }
                 Button(
                     onClick = onCheckAgain,
@@ -399,7 +399,7 @@ private fun UpdateErrorCard(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text(stringResource(R.string.update_later_button))
+                    Text(stringResource(R.string.update_close_button))
                 }
                 Button(
                     onClick = onCheckAgain,
@@ -422,6 +422,7 @@ private fun ReleaseUpdateContent(
     onDownloadUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
     onInstallNow: () -> Unit,
+    onUpdateLater: () -> Unit,
     onRequestUnknownSourcePermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -448,9 +449,9 @@ private fun ReleaseUpdateContent(
                             )
                         )
                     )
-                    .padding(16.dp)
+                    .padding(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -490,63 +491,31 @@ private fun ReleaseUpdateContent(
                     }
 
                     Text(
-                        text = release.releaseName.ifBlank { "v${release.versionName}" },
+                        text = stringResource(R.string.update_version_label, release.versionName),
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("update_release_title")
                     )
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "v$currentVersion",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = "v${release.versionName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                                    .testTag("update_target_version")
-                            )
-                        }
-                    }
-                    if (release.apkAssetName.isNotBlank()) {
                         Text(
-                            text = release.apkAssetName,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = stringResource(R.string.update_current_version_label, currentVersion),
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .testTag("update_current_version")
                         )
                     }
                 }
             }
         }
 
-        // Scrollable full release notes card
+        // Scrollable Markdown release notes card
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -585,12 +554,10 @@ private fun ReleaseUpdateContent(
                         .verticalScroll(rememberScrollState())
                 ) {
                     SelectionContainer {
-                        Text(
-                            text = release.releaseNotes.ifBlank {
+                        MarkdownViewer(
+                            markdown = release.releaseNotes.ifBlank {
                                 stringResource(R.string.update_no_notes)
                             },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("update_release_notes_body")
                         )
                     }
@@ -623,7 +590,7 @@ private fun ReleaseUpdateContent(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = release.apkAssetName,
+                                text = stringResource(R.string.update_version_label, release.versionName),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -791,7 +758,7 @@ private fun ReleaseUpdateContent(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("update_primary_action_button")
                         ) {
                             Icon(
@@ -805,76 +772,147 @@ private fun ReleaseUpdateContent(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                    } else {
-                        Button(
-                            onClick = onInstallNow,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = EmeraldClean,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
+
+                        OutlinedButton(
+                            onClick = onUpdateLater,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("update_primary_action_button")
+                                .height(48.dp)
+                                .testTag("update_later_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.InstallMobile,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.update_install_now_button),
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text(stringResource(R.string.update_later_button))
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onUpdateLater,
+                                modifier = Modifier
+                                    .weight(0.95f)
+                                    .heightIn(min = 50.dp)
+                                    .testTag("update_later_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_later_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = onInstallNow,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldClean,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .heightIn(min = 50.dp)
+                                    .testTag("update_primary_action_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.InstallMobile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.update_install_now_button),
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
 
                 is UpdateUiState.Installing -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(
+                            color = CyanAccent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.update_installing_button),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("update_installing_status")
+                        )
+                    }
+
                     Button(
                         onClick = {},
                         enabled = false,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
+                            .height(50.dp)
                             .testTag("update_primary_action_button")
                     ) {
-                        CircularProgressIndicator(
-                            color = CyanAccent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
+                        Icon(
+                            imageVector = Icons.Filled.InstallMobile,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = stringResource(R.string.update_installing_button),
+                            text = stringResource(R.string.update_install_now_button),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
 
                 else -> {
-                    Button(
-                        onClick = onDownloadUpdate,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CyanAccent,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("update_primary_action_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.update_download_button),
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        OutlinedButton(
+                            onClick = onUpdateLater,
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .heightIn(min = 50.dp)
+                                .testTag("update_later_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.update_later_button),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = onDownloadUpdate,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyanAccent,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .heightIn(min = 50.dp)
+                                .testTag("update_primary_action_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.update_download_button),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

@@ -2,6 +2,13 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [1.0.6.2] - 2026-11-28 (Version Code 9)
+
+### Fixed
+- **Accessible Update Screen & Clean Version Copy:** Changed the update badge to sentence case (`Update available`) so TalkBack reads it naturally instead of spelling out uppercase letters, updated the release header to display `Version <new>` followed by `Current: Version <current>`, and removed external release titles and asset filenames from update screens.
+- **Check for Updates Copy:** Updated the up-to-date state to display `This app is up to date` and `You are running the latest version.` with clean server-neutral messaging.
+- **Explicit Install Control & Active Session Tracking:** Stopped automatic installation immediately after APK download or permission grant so users explicitly tap **Install Now**, added a 5-minute **Update Later** reminder, and kept **Install Now** disabled if the system package installer closes while an installation is still running in the background.
+
 ## [1.0.6.1] - 2026-11-27 (Version Code 8)
 
 ### Changed

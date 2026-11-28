@@ -9,6 +9,8 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Xml
 import androidx.core.content.FileProvider
@@ -64,15 +66,95 @@ class GitHubUpdateRepository(private val context: Context) {
         context.getSharedPreferences(CACHE_PREFS_NAME, Context.MODE_PRIVATE)
     }
 
+    @Volatile
+    private var trackedSessionId: Int? = null
+
+    @Volatile
+    private var isPostCommitPhase = false
+
+    @Volatile
+    private var hasInstallExecutionStarted = false
+
+    @Volatile
+    private var isSessionCallbackRegistered = false
+
+    private val sessionCallback = object : PackageInstaller.SessionCallback() {
+        override fun onCreated(sessionId: Int) {}
+
+        override fun onBadgingChanged(sessionId: Int) {}
+
+        override fun onActiveChanged(sessionId: Int, active: Boolean) {
+            if (sessionId == trackedSessionId && isPostCommitPhase && active) {
+                hasInstallExecutionStarted = true
+            }
+        }
+
+        override fun onProgressChanged(sessionId: Int, progress: Float) {
+            if (sessionId == trackedSessionId && isPostCommitPhase && progress > 0f) {
+                hasInstallExecutionStarted = true
+            }
+        }
+
+        override fun onFinished(sessionId: Int, success: Boolean) {
+            if (sessionId == trackedSessionId) {
+                isPostCommitPhase = false
+                hasInstallExecutionStarted = false
+                trackedSessionId = null
+                if (!success) {
+                    InstallSessionEventBus.emit(InstallSessionEvent.SessionFinishedFailed(sessionId))
+                }
+            }
+        }
+    }
+
+    fun registerInstallSessionCallback() {
+        if (isSessionCallbackRegistered) return
+        synchronized(this) {
+            if (isSessionCallbackRegistered) return
+            runCatching {
+                context.packageManager.packageInstaller.registerSessionCallback(
+                    sessionCallback,
+                    Handler(Looper.getMainLooper())
+                )
+                isSessionCallbackRegistered = true
+            }
+        }
+    }
+
+    fun unregisterInstallSessionCallback() {
+        if (!isSessionCallbackRegistered) return
+        synchronized(this) {
+            if (!isSessionCallbackRegistered) return
+            runCatching {
+                context.packageManager.packageInstaller.unregisterSessionCallback(sessionCallback)
+            }
+            isSessionCallbackRegistered = false
+        }
+    }
+
+    fun clearTrackedInstallSession() {
+        trackedSessionId = null
+        isPostCommitPhase = false
+        hasInstallExecutionStarted = false
+    }
+
+    fun isInstallSessionInProgress(sessionId: Int? = null): Boolean {
+        val targetId = sessionId ?: trackedSessionId ?: return false
+        val info = runCatching {
+            context.packageManager.packageInstaller.mySessions.firstOrNull { it.sessionId == targetId }
+        }.getOrNull() ?: return false
+        return info.isActive || hasInstallExecutionStarted
+    }
+
     fun getInstalledVersion(): InstalledVersionInfo {
         return try {
             val pkgInfo = getPackageInfoCompat(context.packageName, 0)
             InstalledVersionInfo(
-                versionName = pkgInfo?.versionName ?: "1.0.6",
-                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 7L
+                versionName = pkgInfo?.versionName ?: "1.0.6.2",
+                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 9L
             )
         } catch (_: Exception) {
-            InstalledVersionInfo(versionName = "1.0.6", versionCode = 7L)
+            InstalledVersionInfo(versionName = "1.0.6.2", versionCode = 9L)
         }
     }
 
@@ -113,7 +195,10 @@ class GitHubUpdateRepository(private val context: Context) {
         }
     }
 
-    suspend fun installApkViaPackageInstaller(apkFile: File) = withContext(Dispatchers.IO) {
+    suspend fun installApkViaPackageInstaller(apkFile: File): Int = withContext(Dispatchers.IO) {
+        registerInstallSessionCallback()
+        clearTrackedInstallSession()
+
         val packageInstaller = context.packageManager.packageInstaller
         runCatching {
             packageInstaller.mySessions.forEach { info ->
@@ -159,8 +244,13 @@ class GitHubUpdateRepository(private val context: Context) {
                 callbackIntent,
                 pendingFlags
             )
+            trackedSessionId = sessionId
+            hasInstallExecutionStarted = false
+            isPostCommitPhase = true
             session.commit(pendingIntent.intentSender)
+            sessionId
         } catch (t: Throwable) {
+            clearTrackedInstallSession()
             runCatching { session?.abandon() }
             runCatching { packageInstaller.abandonSession(sessionId) }
             throw t
@@ -237,9 +327,9 @@ class GitHubUpdateRepository(private val context: Context) {
         } catch (e: UnknownHostException) {
             throw IllegalStateException("No internet connection. Check your network and try again.", e)
         } catch (e: SocketTimeoutException) {
-            throw IllegalStateException("Connection to GitHub timed out. Please try again.", e)
+            throw IllegalStateException("Connection to the update server timed out. Please try again.", e)
         } catch (e: IOException) {
-            throw IllegalStateException("Network error while contacting GitHub: ${e.message ?: "I/O error"}", e)
+            throw IllegalStateException("Network error while checking for updates: ${e.message ?: "I/O error"}", e)
         } ?: return@withContext ReleaseCheckResult.UpToDate(latestVersion = installed.versionName)
 
         if (!isTrustedReleaseDownloadUrl(latestRelease.apkDownloadUrl)) {
@@ -612,10 +702,10 @@ class GitHubUpdateRepository(private val context: Context) {
                 return cachedRelease
             }
             if (code == 404) {
-                throw IllegalStateException("Release feed was not found on GitHub.")
+                throw IllegalStateException("Update feed was not found.")
             }
             if (code !in 200..299) {
-                throw IllegalStateException(formatHttpError("GitHub feed error", code, conn))
+                throw IllegalStateException(formatHttpError("Update server error", code, conn))
             }
 
             val newEtag = conn.getHeaderField("ETag")?.trim()
@@ -834,9 +924,9 @@ class GitHubUpdateRepository(private val context: Context) {
                 ((it * 1000L - System.currentTimeMillis()) / 60_000L).coerceAtLeast(1L)
             }
             return if (waitMins != null) {
-                "GitHub rate limit reached. Try again in about $waitMins min."
+                "Update server is temporarily busy. Try again in about $waitMins min."
             } else {
-                "GitHub rate limit reached. Please try again later."
+                "Update server is temporarily busy. Please try again later."
             }
         }
         val errBody = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -879,7 +969,7 @@ class GitHubUpdateRepository(private val context: Context) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
                 if (location.isNullOrBlank() || redirects >= maxRedirects) {
-                    throw IllegalStateException("Too many redirects while contacting GitHub.")
+                    throw IllegalStateException("Too many redirects while contacting the update server.")
                 }
                 currentUrl = URL(parsedUrl, location).toString()
                 redirects++

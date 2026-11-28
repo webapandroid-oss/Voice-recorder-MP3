@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -48,9 +50,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 1_0_6_1 with versionCode 8`() {
-        assertEquals(8, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.6.1", BuildConfig.VERSION_NAME)
+    fun `app version is 1_0_6_2 with versionCode 9`() {
+        assertEquals(9, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.6.2", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -224,27 +226,29 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `update screen morphs primary button across download install and permission states`() {
+    fun `update screen morphs primary button renders markdown and hides github release names`() {
         val sampleRelease = GitHubReleaseInfo(
-            tagName = "v1.0.3",
-            releaseName = "Voice Recorder v1.0.3",
-            versionName = "1.0.3",
-            versionCode = 4L,
-            releaseNotes = "Line 1: Release note details\nLine 2: Signed with release key",
-            publishedAt = "2026-11-25T10:00:00Z",
-            apkAssetName = "voice-recorder-v1.0.3-release.apk",
-            apkDownloadUrl = "https://example.com/app.apk",
+            tagName = "v1.0.7-build.45",
+            releaseName = "GitHub Release Secret Title v1.0.7",
+            versionName = "1.0.7",
+            versionCode = 10L,
+            releaseNotes = "## What is new\n- Improved **update flow** with `MarkdownViewer`\n- Fixed *TalkBack* reading",
+            publishedAt = "2026-11-28T10:00:00Z",
+            apkAssetName = "voice-recorder-v1.0.7-release.apk",
+            apkDownloadUrl = "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v1.0.7/voice-recorder-v1.0.7-release.apk",
             apkSizeBytes = 10_485_760L
         )
         val uiState = androidx.compose.runtime.mutableStateOf<UpdateUiState>(
-            UpdateUiState.Available("1.0.2", sampleRelease)
+            UpdateUiState.Available("1.0.6.2", sampleRelease)
         )
+        var updateLaterClicks = 0
 
         composeRule.setContent {
             VoiceRecorderTheme {
                 UpdateScreen(
                     updateState = uiState.value,
                     onBack = {},
+                    onUpdateLater = { updateLaterClicks++ },
                     onCheckAgain = {},
                     onDownloadUpdate = {},
                     onCancelDownload = {},
@@ -259,33 +263,56 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("update_repo_input").assertDoesNotExist()
         composeRule.onNodeWithTag("update_change_repo_button").assertDoesNotExist()
         composeRule.onNodeWithText(GitHubUpdateRepository.TRUSTED_GITHUB_REPO, substring = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Line 1: Release note details", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("update_primary_action_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Download Update").assertIsDisplayed()
+        composeRule.onNodeWithText("GitHub Release Secret Title", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("voice-recorder-v1.0.7-release.apk", substring = true).assertDoesNotExist()
 
-        uiState.value = UpdateUiState.Downloading("1.0.2", sampleRelease, 5_242_880L, 10_485_760L, 0.5f)
+        composeRule.onNodeWithText("Update available").assertIsDisplayed()
+        composeRule.onNodeWithText("UPDATE AVAILABLE").assertDoesNotExist()
+        composeRule.onNodeWithText("Version 1.0.7").assertIsDisplayed()
+        composeRule.onNodeWithText("Current: Version 1.0.6.2").assertIsDisplayed()
+
+        // Markdown rendered without raw ##, **, *, or backticks
+        composeRule.onNodeWithText("What is new").assertIsDisplayed()
+        composeRule.onNodeWithText("Improved update flow with MarkdownViewer", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("## What is new", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("**update flow**", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("`MarkdownViewer`", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag("update_primary_action_button").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("Download Update").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_later_button").assertIsDisplayed().performClick()
+        assertEquals(1, updateLaterClicks)
+
+        uiState.value = UpdateUiState.Downloading("1.0.6.2", sampleRelease, 5_242_880L, 10_485_760L, 0.5f)
         composeRule.onNodeWithTag("update_progress_bar").assertIsDisplayed()
         composeRule.onNodeWithText("Downloading… (50%)").assertIsDisplayed()
 
-        uiState.value = UpdateUiState.ReadyToInstall("1.0.2", sampleRelease, "/tmp/app.apk", needsUnknownSourcePermission = false)
+        uiState.value = UpdateUiState.ReadyToInstall("1.0.6.2", sampleRelease, "/tmp/app.apk", needsUnknownSourcePermission = false)
+        composeRule.onNodeWithTag("update_primary_action_button").assertIsEnabled()
         composeRule.onNodeWithText("Install Now").assertIsDisplayed()
 
-        uiState.value = UpdateUiState.ReadyToInstall("1.0.2", sampleRelease, "/tmp/app.apk", needsUnknownSourcePermission = true)
+        uiState.value = UpdateUiState.ReadyToInstall("1.0.6.2", sampleRelease, "/tmp/app.apk", needsUnknownSourcePermission = true)
         composeRule.onNodeWithText("Allow Unknown App Permission").assertIsDisplayed()
 
-        uiState.value = UpdateUiState.ReadyToInstall("1.0.2", sampleRelease, "/tmp/app.apk", needsUnknownSourcePermission = false)
+        uiState.value = UpdateUiState.ReadyToInstall("1.0.6.2", sampleRelease, "/tmp/app.apk", needsUnknownSourcePermission = false)
         composeRule.onNodeWithText("Install Now").assertIsDisplayed()
 
-        uiState.value = UpdateUiState.Installing("1.0.2", sampleRelease, "/tmp/app.apk")
-        composeRule.onNodeWithText("Installing Update…").assertIsDisplayed()
+        uiState.value = UpdateUiState.Installing("1.0.6.2", sampleRelease, "/tmp/app.apk")
+        composeRule.onNodeWithText("Installing update…").assertIsDisplayed()
+        composeRule.onNodeWithText("Install Now").assertIsDisplayed()
+        composeRule.onNodeWithTag("update_primary_action_button").assertIsNotEnabled()
 
-        uiState.value = UpdateUiState.Checking("1.0.2")
-        composeRule.onNodeWithText(GitHubUpdateRepository.TRUSTED_GITHUB_REPO, substring = true).assertDoesNotExist()
+        uiState.value = UpdateUiState.Checking("1.0.6.2")
+        composeRule.onNodeWithText("Checking for updates…").assertIsDisplayed()
+        composeRule.onNodeWithText("GitHub", substring = true, ignoreCase = true).assertDoesNotExist()
 
-        uiState.value = UpdateUiState.UpToDate("1.0.2", "1.0.2")
-        composeRule.onNodeWithText(GitHubUpdateRepository.TRUSTED_GITHUB_REPO, substring = true).assertDoesNotExist()
+        uiState.value = UpdateUiState.UpToDate("1.0.6.2", "1.0.6.2")
+        composeRule.onNodeWithText("This app is up to date").assertIsDisplayed()
+        composeRule.onNodeWithText("You are running the latest version.").assertIsDisplayed()
+        composeRule.onNodeWithText("Version 1.0.6.2").assertIsDisplayed()
+        composeRule.onNodeWithText("GitHub", substring = true, ignoreCase = true).assertDoesNotExist()
 
-        uiState.value = UpdateUiState.Error("1.0.2", "Network timeout")
+        uiState.value = UpdateUiState.Error("1.0.6.2", "Network timeout")
         composeRule.onNodeWithText(GitHubUpdateRepository.TRUSTED_GITHUB_REPO, substring = true).assertDoesNotExist()
     }
 
@@ -496,7 +523,7 @@ class ExampleRobolectricTest {
 
         // After dismissing, in-app Update Available banner stays visible inside main screen
         composeRule.onNodeWithTag("in_app_update_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Update Available • v1.0.9").assertIsDisplayed()
+        composeRule.onNodeWithText("Update available • Version 1.0.9").assertIsDisplayed()
         composeRule.onNodeWithTag("in_app_update_banner_button").assertIsDisplayed()
     }
 }

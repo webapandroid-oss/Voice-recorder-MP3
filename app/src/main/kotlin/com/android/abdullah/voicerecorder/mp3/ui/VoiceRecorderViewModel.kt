@@ -75,8 +75,11 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     private var periodicUpdateJob: Job? = null
     private var updateDownloadJob: Job? = null
     private var updateInstallJob: Job? = null
+    private var snoozeReminderJob: Job? = null
+    private var resumeSessionCheckJob: Job? = null
     private var isBound = false
-    private var pendingInstallAfterPermission = false
+    private var activeInstallSessionId: Int? = null
+    private var snoozeUntilMs = 0L
     private var lastUpdateCheckAtMs = 0L
     private var lastAutoOpenedTag: String? = null
     private var hasPromptedSdCardThisSession = false
@@ -334,24 +337,21 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             InstallSessionEventBus.events.collect { event ->
                 when (event) {
                     is InstallSessionEvent.PendingUserAction -> {
-                        val current = _updateState.value
-                        if (current is UpdateUiState.Installing) {
-                            _updateState.value = UpdateUiState.ReadyToInstall(
-                                currentVersion = current.currentVersion,
-                                release = current.release,
-                                apkFilePath = current.apkFilePath,
-                                needsUnknownSourcePermission = false,
-                                signatureMismatch = !updateRepository.hasCompatibleSigningCertificate(File(current.apkFilePath))
-                            )
-                        }
+                        // Keep UpdateUiState.Installing while the system PackageInstaller confirmation is active
                         _installIntentEvents.tryEmit(event.confirmIntent)
                     }
 
                     is InstallSessionEvent.Succeeded -> {
+                        resumeSessionCheckJob?.cancel()
+                        activeInstallSessionId = null
+                        updateRepository.clearTrackedInstallSession()
                         _uiMessages.tryEmit("Update installed successfully")
                     }
 
                     is InstallSessionEvent.Aborted -> {
+                        resumeSessionCheckJob?.cancel()
+                        activeInstallSessionId = null
+                        updateRepository.clearTrackedInstallSession()
                         val current = _updateState.value
                         if (current is UpdateUiState.Installing) {
                             _updateState.value = UpdateUiState.ReadyToInstall(
@@ -365,6 +365,9 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                     }
 
                     is InstallSessionEvent.Failed -> {
+                        resumeSessionCheckJob?.cancel()
+                        activeInstallSessionId = null
+                        updateRepository.clearTrackedInstallSession()
                         val current = _updateState.value
                         val installed = updateRepository.getInstalledVersion()
                         val release = when (current) {
@@ -379,6 +382,24 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                             release = release
                         )
                         _uiMessages.tryEmit(event.message)
+                    }
+
+                    is InstallSessionEvent.SessionFinishedFailed -> {
+                        if (activeInstallSessionId == event.sessionId) {
+                            resumeSessionCheckJob?.cancel()
+                            activeInstallSessionId = null
+                            updateRepository.clearTrackedInstallSession()
+                            val current = _updateState.value
+                            if (current is UpdateUiState.Installing) {
+                                _updateState.value = UpdateUiState.ReadyToInstall(
+                                    currentVersion = current.currentVersion,
+                                    release = current.release,
+                                    apkFilePath = current.apkFilePath,
+                                    needsUnknownSourcePermission = !updateRepository.canRequestPackageInstalls(),
+                                    signatureMismatch = !updateRepository.hasCompatibleSigningCertificate(File(current.apkFilePath))
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -613,6 +634,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun openUpdateScreen() {
+        snoozeReminderJob?.cancel()
+        snoozeUntilMs = 0L
         _showSettingsScreen.value = false
         _showUpdateScreen.value = true
         val state = _updateState.value
@@ -626,6 +649,28 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
 
     fun dismissUpdateScreen() {
         _showUpdateScreen.value = false
+    }
+
+    fun deferUpdateForLater() {
+        _showUpdateScreen.value = false
+        snoozeUntilMs = System.currentTimeMillis() + SNOOZE_UPDATE_LATER_MS
+        snoozeReminderJob?.cancel()
+        snoozeReminderJob = viewModelScope.launch {
+            delay(SNOOZE_UPDATE_LATER_MS)
+            snoozeUntilMs = 0L
+            val state = _updateState.value
+            if ((state is UpdateUiState.Available || state is UpdateUiState.ReadyToInstall) &&
+                !_showUpdateScreen.value
+            ) {
+                if (_liveRecordingState.value.status != RecorderStatus.IDLE) {
+                    _liveRecordingState.first { it.status == RecorderStatus.IDLE }
+                }
+                val latestState = _updateState.value
+                if (latestState is UpdateUiState.Available || latestState is UpdateUiState.ReadyToInstall) {
+                    _showUpdateScreen.value = true
+                }
+            }
+        }
     }
 
     fun checkForUpdates(
@@ -668,7 +713,7 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 if (!silent && !hasActiveRelease) {
                     _updateState.value = UpdateUiState.Error(
                         currentVersion = installed.versionName,
-                        message = err.message ?: "Unable to check GitHub Releases."
+                        message = err.message ?: "Unable to check for updates. Please try again."
                     )
                 }
             }
@@ -699,7 +744,9 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 release = release
             )
         }
+        val isSnoozed = System.currentTimeMillis() < snoozeUntilMs
         if (autoOpenIfAvailable &&
+            !isSnoozed &&
             _liveRecordingState.value.status == RecorderStatus.IDLE &&
             lastAutoOpenedTag != release.tagName
         ) {
@@ -716,8 +763,9 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             else -> null
         } ?: return
 
+        snoozeReminderJob?.cancel()
+        snoozeUntilMs = 0L
         val installed = updateRepository.getInstalledVersion()
-        pendingInstallAfterPermission = false
         updateDownloadJob?.cancel()
         updateDownloadJob = viewModelScope.launch {
             _updateState.value = UpdateUiState.Downloading(
@@ -755,9 +803,6 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                     needsUnknownSourcePermission = !canInstall,
                     signatureMismatch = signatureMismatch
                 )
-                if (canInstall && !signatureMismatch) {
-                    startInAppInstall(installed.versionName, release, apkFile)
-                }
             }.onFailure { err ->
                 if (err is CancellationException) {
                     _updateState.value = UpdateUiState.Available(
@@ -780,6 +825,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun onInstallNowClicked() {
+        snoozeReminderJob?.cancel()
+        snoozeUntilMs = 0L
         val state = _updateState.value as? UpdateUiState.ReadyToInstall ?: return
         val apkFile = File(state.apkFilePath)
         if (!updateRepository.isValidUpdateApk(apkFile)) {
@@ -792,32 +839,48 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         }
 
         if (!updateRepository.canRequestPackageInstalls()) {
-            pendingInstallAfterPermission = true
             _updateState.value = state.copy(needsUnknownSourcePermission = true)
             return
         }
 
-        pendingInstallAfterPermission = false
         startInAppInstall(state.currentVersion, state.release, apkFile)
     }
 
     fun onRequestUnknownSourcePermission() {
-        pendingInstallAfterPermission = true
         _unknownSourceIntentEvents.tryEmit(updateRepository.buildUnknownSourcesSettingsIntent())
     }
 
     fun refreshInstallPermissionState() {
-        val state = _updateState.value as? UpdateUiState.ReadyToInstall ?: return
-        val canInstall = updateRepository.canRequestPackageInstalls()
-        if (state.needsUnknownSourcePermission != !canInstall) {
-            _updateState.value = state.copy(needsUnknownSourcePermission = !canInstall)
-        }
-        if (canInstall && pendingInstallAfterPermission) {
-            pendingInstallAfterPermission = false
-            val apkFile = File(state.apkFilePath)
-            if (updateRepository.isValidUpdateApk(apkFile)) {
-                startInAppInstall(state.currentVersion, state.release, apkFile)
+        when (val state = _updateState.value) {
+            is UpdateUiState.ReadyToInstall -> {
+                val canInstall = updateRepository.canRequestPackageInstalls()
+                if (state.needsUnknownSourcePermission != !canInstall) {
+                    _updateState.value = state.copy(needsUnknownSourcePermission = !canInstall)
+                }
             }
+
+            is UpdateUiState.Installing -> {
+                resumeSessionCheckJob?.cancel()
+                resumeSessionCheckJob = viewModelScope.launch {
+                    // Allow brief window for any pending PackageInstaller broadcast (Aborted/Failed)
+                    delay(350L)
+                    val current = _updateState.value as? UpdateUiState.Installing ?: return@launch
+                    val stillInstalling = updateRepository.isInstallSessionInProgress(activeInstallSessionId)
+                    if (!stillInstalling) {
+                        activeInstallSessionId = null
+                        updateRepository.clearTrackedInstallSession()
+                        _updateState.value = UpdateUiState.ReadyToInstall(
+                            currentVersion = current.currentVersion,
+                            release = current.release,
+                            apkFilePath = current.apkFilePath,
+                            needsUnknownSourcePermission = !updateRepository.canRequestPackageInstalls(),
+                            signatureMismatch = !updateRepository.hasCompatibleSigningCertificate(File(current.apkFilePath))
+                        )
+                    }
+                }
+            }
+
+            else -> Unit
         }
     }
 
@@ -837,6 +900,7 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             return
         }
         updateInstallJob?.cancel()
+        resumeSessionCheckJob?.cancel()
         updateInstallJob = viewModelScope.launch {
             _updateState.value = UpdateUiState.Installing(
                 currentVersion = currentVersion,
@@ -845,8 +909,12 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             )
             runCatching {
                 updateRepository.installApkViaPackageInstaller(apkFile)
+            }.onSuccess { sessionId ->
+                activeInstallSessionId = sessionId
             }.onFailure { err ->
                 if (err is CancellationException) throw err
+                activeInstallSessionId = null
+                updateRepository.clearTrackedInstallSession()
                 // Fallback to ACTION_VIEW package installer if session creation fails on an OEM ROM
                 _updateState.value = UpdateUiState.ReadyToInstall(
                     currentVersion = currentVersion,
@@ -866,6 +934,9 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         periodicUpdateJob?.cancel()
         updateDownloadJob?.cancel()
         updateInstallJob?.cancel()
+        snoozeReminderJob?.cancel()
+        resumeSessionCheckJob?.cancel()
+        updateRepository.unregisterInstallSessionCallback()
         audioPlayer.release()
         if (isBound) {
             try {
@@ -879,5 +950,6 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     companion object {
         private const val BACKGROUND_CHECK_INTERVAL_MS = 60L * 1000L
         private const val FOREGROUND_CHECK_COOLDOWN_MS = 30L * 1000L
+        private const val SNOOZE_UPDATE_LATER_MS = 5L * 60L * 1000L
     }
 }

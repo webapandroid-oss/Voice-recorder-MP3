@@ -196,6 +196,7 @@ fun VoiceRecorderApp(
             UpdateScreen(
                 updateState = updateState,
                 onBack = viewModel::dismissUpdateScreen,
+                onUpdateLater = viewModel::deferUpdateForLater,
                 onCheckAgain = { viewModel.checkForUpdates(autoOpenIfAvailable = false) },
                 onDownloadUpdate = viewModel::downloadUpdate,
                 onCancelDownload = viewModel::cancelDownload,

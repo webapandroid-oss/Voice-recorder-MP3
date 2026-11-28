@@ -14,6 +14,7 @@ sealed interface InstallSessionEvent {
     data object Succeeded : InstallSessionEvent
     data object Aborted : InstallSessionEvent
     data class Failed(val status: Int, val message: String) : InstallSessionEvent
+    data class SessionFinishedFailed(val sessionId: Int) : InstallSessionEvent
 }
 
 object InstallSessionEventBus {

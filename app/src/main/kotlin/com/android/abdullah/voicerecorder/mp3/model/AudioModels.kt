@@ -1,9 +1,13 @@
 package com.android.abdullah.voicerecorder.mp3.model
 
 enum class Mp3Bitrate(val kbps: Int, val label: String, val description: String) {
+    KBPS_48(48, "48 kbps", "Ultra Compact"),
+    KBPS_64(64, "64 kbps", "Clear Voice"),
     KBPS_96(96, "96 kbps", "Compact Voice"),
     KBPS_128(128, "128 kbps", "Standard MP3"),
+    KBPS_160(160, "160 kbps", "Crisp Audio"),
     KBPS_192(192, "192 kbps", "High Fidelity"),
+    KBPS_256(256, "256 kbps", "Studio Balanced"),
     KBPS_320(320, "320 kbps", "Studio Master");
 
     companion object {
@@ -12,7 +16,10 @@ enum class Mp3Bitrate(val kbps: Int, val label: String, val description: String)
 }
 
 enum class Mp3SampleRate(val hz: Int, val label: String) {
+    HZ_8000(8000, "8 kHz"),
+    HZ_16000(16000, "16 kHz"),
     HZ_22050(22050, "22.05 kHz"),
+    HZ_32000(32000, "32 kHz"),
     HZ_44100(44100, "44.1 kHz"),
     HZ_48000(48000, "48 kHz");
 
@@ -29,6 +36,23 @@ enum class Mp3ChannelMode(val channels: Int, val label: String) {
         fun fromChannels(channels: Int): Mp3ChannelMode = entries.find { it.channels == channels } ?: MONO
     }
 }
+
+enum class RecordingMicMode(val label: String) {
+    STANDARD("Standard (Single Microphone)"),
+    INTERVIEW("Interview Mode");
+
+    companion object {
+        fun fromName(name: String?): RecordingMicMode =
+            entries.find { it.name == name } ?: STANDARD
+    }
+}
+
+data class RecordingAudioSettings(
+    val micMode: RecordingMicMode = RecordingMicMode.STANDARD,
+    val noiseReductionEnabled: Boolean = true,
+    val noiseCancellingEnabled: Boolean = true,
+    val pauseOnTalkBackSpeech: Boolean = true
+)
 
 data class RecordingQualityConfig(
     val bitrate: Mp3Bitrate = Mp3Bitrate.KBPS_192,

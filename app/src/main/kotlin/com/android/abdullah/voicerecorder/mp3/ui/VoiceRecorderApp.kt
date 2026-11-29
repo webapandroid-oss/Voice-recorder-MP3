@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -70,6 +71,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +85,7 @@ import com.android.abdullah.voicerecorder.mp3.R
 import com.android.abdullah.voicerecorder.mp3.data.GitHubUpdateRepository
 import com.android.abdullah.voicerecorder.mp3.model.AppThemeMode
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.model.UpdateUiState
 import com.android.abdullah.voicerecorder.mp3.ui.components.QualitySettingsSheet
@@ -102,6 +106,8 @@ fun VoiceRecorderApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val recorderStatus by viewModel.recorderStatus.collectAsStateWithLifecycle()
     val qualityConfig by viewModel.qualityConfig.collectAsStateWithLifecycle()
+    val audioSettings by viewModel.audioSettings.collectAsStateWithLifecycle()
+    val hasMultipleBuiltInMics by viewModel.hasMultipleBuiltInMics.collectAsStateWithLifecycle()
     val recordings by viewModel.filteredRecordings.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val sortOrder by viewModel.sortOrder.collectAsStateWithLifecycle()
@@ -208,10 +214,17 @@ fun VoiceRecorderApp(
             SettingsScreen(
                 appTheme = appTheme,
                 qualityConfig = qualityConfig,
+                audioSettings = audioSettings,
+                hasMultipleBuiltInMics = hasMultipleBuiltInMics,
+                isRecordingActive = recorderStatus != RecorderStatus.IDLE,
                 storageLocation = storageLocation,
                 hasSdCard = sdCardInfo != null,
                 onThemeSelected = viewModel::updateAppTheme,
                 onOpenQualitySettings = { showQualitySheet = true },
+                onMicModeSelected = viewModel::updateMicMode,
+                onNoiseReductionChanged = viewModel::updateNoiseReductionEnabled,
+                onNoiseCancellingChanged = viewModel::updateNoiseCancellingEnabled,
+                onPauseOnTalkBackSpeechChanged = viewModel::updatePauseOnTalkBackSpeech,
                 onOpenGitHubSource = {
                     val repoUrl = "https://github.com/${GitHubUpdateRepository.TRUSTED_GITHUB_REPO}"
                     runCatching {
@@ -286,6 +299,31 @@ fun VoiceRecorderApp(
                                     },
                                     modifier = Modifier.testTag("menu_settings")
                                 )
+                                if (hasMultipleBuiltInMics) {
+                                    val isInterviewMode = audioSettings.micMode == RecordingMicMode.INTERVIEW
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.mic_mode_interview)) },
+                                        trailingIcon = {
+                                            RadioButton(
+                                                selected = isInterviewMode,
+                                                onClick = null,
+                                                modifier = Modifier.testTag("menu_interview_mode_radio")
+                                            )
+                                        },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            val nextMode = if (isInterviewMode) {
+                                                RecordingMicMode.STANDARD
+                                            } else {
+                                                RecordingMicMode.INTERVIEW
+                                            }
+                                            viewModel.updateMicMode(nextMode)
+                                        },
+                                        modifier = Modifier
+                                            .semantics { selected = isInterviewMode }
+                                            .testTag("menu_interview_mode")
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.action_check_updates)) },
                                     leadingIcon = {

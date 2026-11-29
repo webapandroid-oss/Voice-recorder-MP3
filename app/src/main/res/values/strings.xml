@@ -84,4 +84,14 @@
     <string name="storage_internal_label">Internal Storage</string>
     <string name="storage_sd_card_label">SD Card</string>
     <string name="action_back">Back</string>
+    <string name="settings_mic_mode_title">Mode</string>
+    <string name="mic_mode_standard">Standard (Single Microphone)</string>
+    <string name="mic_mode_interview">Interview Mode</string>
+    <string name="settings_noise_reduction_title">Noise Reduction</string>
+    <string name="settings_noise_reduction_subtitle">Reduces steady background hiss and room noise</string>
+    <string name="settings_noise_cancelling_title">Noise Cancelling</string>
+    <string name="settings_noise_cancelling_subtitle">Suppresses ambient noise and acoustic echo while recording</string>
+    <string name="settings_talkback_pause_title">Speak TalkBack sound while recording</string>
+    <string name="settings_talkback_pause_subtitle">Automatically pauses recording while TalkBack speaks so screen reader sound is not recorded</string>
+    <string name="status_paused_talkback">Paused while TalkBack is speaking</string>
 </resources>

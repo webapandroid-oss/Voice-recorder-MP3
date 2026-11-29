@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.IBinder
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.android.abdullah.voicerecorder.mp3.audio.AudioHardwareHelper
 import com.android.abdullah.voicerecorder.mp3.audio.Mp3AudioPlayer
 import com.android.abdullah.voicerecorder.mp3.data.GitHubUpdateRepository
 import com.android.abdullah.voicerecorder.mp3.data.InstallSessionEvent
@@ -25,6 +26,8 @@ import com.android.abdullah.voicerecorder.mp3.model.Mp3Recording
 import com.android.abdullah.voicerecorder.mp3.model.Mp3SampleRate
 import com.android.abdullah.voicerecorder.mp3.model.PlaybackState
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioSettings
+import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
 import com.android.abdullah.voicerecorder.mp3.model.SortOrder
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
@@ -94,6 +97,18 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
 
     val qualityConfig: StateFlow<RecordingQualityConfig> = settingsRepository.qualityConfigFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, RecordingQualityConfig())
+
+    private val _audioSettings = MutableStateFlow(RecordingAudioSettings())
+    val audioSettings: StateFlow<RecordingAudioSettings> = _audioSettings.asStateFlow()
+    private var hasUserChangedAudioSettings = false
+
+    private val _builtInMicCount = MutableStateFlow(AudioHardwareHelper.getBuiltInMicrophoneCount(context))
+    val builtInMicCount: StateFlow<Int> = _builtInMicCount.asStateFlow()
+
+    val hasMultipleBuiltInMics: StateFlow<Boolean> = _builtInMicCount
+        .map { it >= 2 }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, _builtInMicCount.value >= 2)
 
     val sortOrder: StateFlow<SortOrder> = settingsRepository.sortOrderFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SortOrder.NEWEST)
@@ -192,6 +207,19 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 }
             }
         }
+        viewModelScope.launch {
+            settingsRepository.audioSettingsFlow.collect { saved ->
+                if (!hasUserChangedAudioSettings) {
+                    _audioSettings.value = saved
+                }
+            }
+        }
+        viewModelScope.launch {
+            audioSettings.collect { settings ->
+                _recordingService.value?.updateAudioProcessingSettings(settings)
+            }
+        }
+        refreshBuiltInMicrophones()
         refreshSdCardStatus(promptIfNeeded = true)
         refreshRecordings()
         bindRecordingService()
@@ -236,6 +264,7 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun onAppForegrounded() {
+        refreshBuiltInMicrophones()
         if (_liveRecordingState.value.status == RecorderStatus.IDLE) {
             refreshSdCardStatus(promptIfNeeded = true)
             refreshRecordings()
@@ -457,6 +486,9 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         val treeUri = sdCardTreeUri.value
         val customTitle = _customDraftTitle.value.takeIf { it.isNotBlank() }
         val config = qualityConfig.value
+        val currentAudio = audioSettings.value.let { settings ->
+            if (hasMultipleBuiltInMics.value) settings else settings.copy(micMode = RecordingMicMode.STANDARD)
+        }
 
         val svc = _recordingService.value
         if (svc != null) {
@@ -464,7 +496,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 config = config,
                 customTitle = customTitle,
                 storageLocation = targetLocation,
-                sdCardTreeUri = treeUri
+                sdCardTreeUri = treeUri,
+                audioSettings = currentAudio
             )
         } else {
             bindRecordingService()
@@ -475,7 +508,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                             config = config,
                             customTitle = customTitle,
                             storageLocation = targetLocation,
-                            sdCardTreeUri = treeUri
+                            sdCardTreeUri = treeUri,
+                            audioSettings = currentAudio
                         )
                         return@collect
                     }
@@ -526,6 +560,50 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     fun updateChannelMode(channelMode: Mp3ChannelMode) {
         viewModelScope.launch {
             settingsRepository.updateChannelMode(channelMode)
+        }
+    }
+
+    fun refreshBuiltInMicrophones() {
+        _builtInMicCount.value = AudioHardwareHelper.getBuiltInMicrophoneCount(context)
+    }
+
+    internal fun setBuiltInMicCountForTest(count: Int) {
+        _builtInMicCount.value = count
+    }
+
+    fun updateMicMode(micMode: RecordingMicMode) {
+        if (_liveRecordingState.value.status != RecorderStatus.IDLE) {
+            _uiMessages.tryEmit("Stop current recording before changing microphone mode")
+            return
+        }
+        hasUserChangedAudioSettings = true
+        _audioSettings.value = _audioSettings.value.copy(micMode = micMode)
+        viewModelScope.launch {
+            settingsRepository.updateMicMode(micMode)
+        }
+    }
+
+    fun updateNoiseReductionEnabled(enabled: Boolean) {
+        hasUserChangedAudioSettings = true
+        _audioSettings.value = _audioSettings.value.copy(noiseReductionEnabled = enabled)
+        viewModelScope.launch {
+            settingsRepository.updateNoiseReductionEnabled(enabled)
+        }
+    }
+
+    fun updateNoiseCancellingEnabled(enabled: Boolean) {
+        hasUserChangedAudioSettings = true
+        _audioSettings.value = _audioSettings.value.copy(noiseCancellingEnabled = enabled)
+        viewModelScope.launch {
+            settingsRepository.updateNoiseCancellingEnabled(enabled)
+        }
+    }
+
+    fun updatePauseOnTalkBackSpeech(enabled: Boolean) {
+        hasUserChangedAudioSettings = true
+        _audioSettings.value = _audioSettings.value.copy(pauseOnTalkBackSpeech = enabled)
+        viewModelScope.launch {
+            settingsRepository.updatePauseOnTalkBackSpeech(enabled)
         }
     }
 

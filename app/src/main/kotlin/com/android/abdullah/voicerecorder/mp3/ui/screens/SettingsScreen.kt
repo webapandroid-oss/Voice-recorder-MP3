@@ -16,22 +16,31 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.HearingDisabled
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.NoiseAware
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.SdCard
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -47,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.abdullah.voicerecorder.mp3.R
 import com.android.abdullah.voicerecorder.mp3.model.AppThemeMode
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioSettings
+import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 
@@ -70,10 +83,17 @@ import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 fun SettingsScreen(
     appTheme: AppThemeMode,
     qualityConfig: RecordingQualityConfig,
+    audioSettings: RecordingAudioSettings = RecordingAudioSettings(),
+    hasMultipleBuiltInMics: Boolean = false,
+    isRecordingActive: Boolean = false,
     storageLocation: StorageLocation,
     hasSdCard: Boolean,
     onThemeSelected: (AppThemeMode) -> Unit,
     onOpenQualitySettings: () -> Unit,
+    onMicModeSelected: (RecordingMicMode) -> Unit = {},
+    onNoiseReductionChanged: (Boolean) -> Unit = {},
+    onNoiseCancellingChanged: (Boolean) -> Unit = {},
+    onPauseOnTalkBackSpeechChanged: (Boolean) -> Unit = {},
     onOpenGitHubSource: () -> Unit,
     onSwitchToSdCard: () -> Unit,
     onSwitchToInternalStorage: () -> Unit,
@@ -81,6 +101,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
+    var micModeMenuExpanded by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
 
@@ -128,6 +149,7 @@ fun SettingsScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Card 1: General & Quality
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
@@ -183,6 +205,145 @@ fun SettingsScreen(
                             trailingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
                             onClick = onOpenGitHubSource,
                             modifier = Modifier.testTag("settings_github_option")
+                        )
+                    }
+                }
+
+                // Card 2: Microphone Mode, Noise Processing & TalkBack Accessibility
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (hasMultipleBuiltInMics) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                SettingsRowItem(
+                                    icon = Icons.Outlined.Mic,
+                                    iconTint = MaterialTheme.colorScheme.primary,
+                                    iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    title = stringResource(R.string.settings_mic_mode_title),
+                                    subtitle = stringResource(
+                                        if (audioSettings.micMode == RecordingMicMode.INTERVIEW) {
+                                            R.string.mic_mode_interview
+                                        } else {
+                                            R.string.mic_mode_standard
+                                        }
+                                    ),
+                                    trailingIcon = Icons.Filled.ArrowDropDown,
+                                    onClick = { micModeMenuExpanded = true },
+                                    modifier = Modifier.testTag("settings_mic_mode_option")
+                                )
+                                DropdownMenu(
+                                    expanded = micModeMenuExpanded,
+                                    onDismissRequest = { micModeMenuExpanded = false },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    modifier = Modifier.testTag("settings_mic_mode_dropdown")
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.mic_mode_standard),
+                                                fontWeight = if (audioSettings.micMode == RecordingMicMode.STANDARD) {
+                                                    FontWeight.SemiBold
+                                                } else {
+                                                    FontWeight.Normal
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            RadioButton(
+                                                selected = audioSettings.micMode == RecordingMicMode.STANDARD,
+                                                onClick = null
+                                            )
+                                        },
+                                        enabled = !isRecordingActive,
+                                        onClick = {
+                                            micModeMenuExpanded = false
+                                            onMicModeSelected(RecordingMicMode.STANDARD)
+                                        },
+                                        modifier = Modifier.testTag("mic_mode_option_standard")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.mic_mode_interview),
+                                                fontWeight = if (audioSettings.micMode == RecordingMicMode.INTERVIEW) {
+                                                    FontWeight.SemiBold
+                                                } else {
+                                                    FontWeight.Normal
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            RadioButton(
+                                                selected = audioSettings.micMode == RecordingMicMode.INTERVIEW,
+                                                onClick = null
+                                            )
+                                        },
+                                        enabled = !isRecordingActive,
+                                        onClick = {
+                                            micModeMenuExpanded = false
+                                            onMicModeSelected(RecordingMicMode.INTERVIEW)
+                                        },
+                                        modifier = Modifier.testTag("mic_mode_option_interview")
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                        }
+
+                        SettingsSwitchRowItem(
+                            icon = Icons.Outlined.GraphicEq,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                            title = stringResource(R.string.settings_noise_reduction_title),
+                            subtitle = stringResource(R.string.settings_noise_reduction_subtitle),
+                            checked = audioSettings.noiseReductionEnabled,
+                            onCheckedChange = onNoiseReductionChanged,
+                            rowModifier = Modifier.testTag("settings_noise_reduction_row"),
+                            switchTag = "settings_noise_reduction_switch"
+                        )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
+                        SettingsSwitchRowItem(
+                            icon = Icons.Outlined.HearingDisabled,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            title = stringResource(R.string.settings_noise_cancelling_title),
+                            subtitle = stringResource(R.string.settings_noise_cancelling_subtitle),
+                            checked = audioSettings.noiseCancellingEnabled,
+                            onCheckedChange = onNoiseCancellingChanged,
+                            rowModifier = Modifier.testTag("settings_noise_cancelling_row"),
+                            switchTag = "settings_noise_cancelling_switch"
+                        )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+
+                        SettingsSwitchRowItem(
+                            icon = Icons.Outlined.RecordVoiceOver,
+                            iconTint = MaterialTheme.colorScheme.tertiary,
+                            iconContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                            title = stringResource(R.string.settings_talkback_pause_title),
+                            subtitle = stringResource(R.string.settings_talkback_pause_subtitle),
+                            checked = audioSettings.pauseOnTalkBackSpeech,
+                            onCheckedChange = onPauseOnTalkBackSpeechChanged,
+                            rowModifier = Modifier.testTag("settings_talkback_pause_row"),
+                            switchTag = "settings_talkback_pause_switch"
                         )
                     }
                 }
@@ -324,6 +485,74 @@ private fun SettingsRowItem(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRowItem(
+    icon: ImageVector,
+    iconTint: Color,
+    iconContainerColor: Color,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    rowModifier: Modifier = Modifier,
+    switchTag: String
+) {
+    Row(
+        modifier = rowModifier
+            .fillMaxWidth()
+            .heightIn(min = 72.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            color = iconContainerColor,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.size(42.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            modifier = Modifier.testTag(switchTag)
         )
     }
 }

@@ -2,6 +2,14 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [1.0.7] - 2026-11-29 (Version Code 10)
+
+### Added
+- **Expanded MP3 Quality Options:** Added new bitrates (`48 kbps`, `64 kbps`, `160 kbps`, `256 kbps`) and new sample rates (`8 kHz`, `16 kHz`, `32 kHz`) inside **Settings → Quality Settings**.
+- **Conditional Interview Mode (Dual Built-in Microphones):** Automatically checks whether the device has multiple built-in microphones; when 2 or more built-in mics are detected, reveals a **Mode** dropdown menu in **Settings** (defaulting to **Standard (Single Microphone)**) and an **Interview Mode** radio button in **More Options** to capture audio using multiple built-in microphones simultaneously. Hidden on single-microphone devices.
+- **Noise Reduction & Noise Cancelling Switches:** Added **Noise Reduction** and **Noise Cancelling** switches in **Settings** (both enabled by default) powered by hardware audio pre-processing and PCM filtering.
+- **Speak TalkBack Sound While Recording Switch:** Added an accessible switch in **Settings** that automatically pauses recording whenever TalkBack starts speaking and resumes once TalkBack stops, preventing screen reader speech from entering the recording.
+
 ## [1.0.6.2] - 2026-11-28 (Version Code 9)
 
 ### Fixed

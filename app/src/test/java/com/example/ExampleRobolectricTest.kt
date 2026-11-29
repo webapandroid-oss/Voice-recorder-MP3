@@ -6,20 +6,36 @@ import android.content.pm.PackageManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.android.abdullah.voicerecorder.mp3.data.GitHubUpdateRepository
 import com.android.abdullah.voicerecorder.mp3.data.InstalledVersionInfo
 import com.android.abdullah.voicerecorder.mp3.data.RecordingsRepository
+import com.android.abdullah.voicerecorder.mp3.model.AppThemeMode
 import com.android.abdullah.voicerecorder.mp3.model.GitHubReleaseInfo
+import com.android.abdullah.voicerecorder.mp3.model.Mp3Bitrate
+import com.android.abdullah.voicerecorder.mp3.model.Mp3SampleRate
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioSettings
+import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
+import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
+import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.model.UpdateUiState
 import com.android.abdullah.voicerecorder.mp3.service.LiveRecordingState
+import com.android.abdullah.voicerecorder.mp3.service.TalkBackPauseCoordinator
 import com.android.abdullah.voicerecorder.mp3.ui.VoiceRecorderApp
+import com.android.abdullah.voicerecorder.mp3.ui.VoiceRecorderViewModel
+import com.android.abdullah.voicerecorder.mp3.ui.components.QualitySettingsSheet
 import com.android.abdullah.voicerecorder.mp3.ui.screens.RecordScreen
+import com.android.abdullah.voicerecorder.mp3.ui.screens.SettingsScreen
 import com.android.abdullah.voicerecorder.mp3.ui.screens.UpdateScreen
 import com.android.abdullah.voicerecorder.mp3.ui.theme.VoiceRecorderTheme
 import org.json.JSONArray
@@ -50,9 +66,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 1_0_6_2 with versionCode 9`() {
-        assertEquals(9, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.6.2", BuildConfig.VERSION_NAME)
+    fun `app version is 1_0_7 with versionCode 10`() {
+        assertEquals(10, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.7", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -525,5 +541,179 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("in_app_update_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Update available • Version 1.0.9").assertIsDisplayed()
         composeRule.onNodeWithTag("in_app_update_banner_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `quality settings sheet exposes new bitrates and sample rates`() {
+        val selectedConfig = androidx.compose.runtime.mutableStateOf(RecordingQualityConfig())
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                QualitySettingsSheet(
+                    config = selectedConfig.value,
+                    isRecordingActive = false,
+                    onBitrateSelected = { selectedConfig.value = selectedConfig.value.copy(bitrate = it) },
+                    onSampleRateSelected = { selectedConfig.value = selectedConfig.value.copy(sampleRate = it) },
+                    onChannelModeSelected = { selectedConfig.value = selectedConfig.value.copy(channelMode = it) },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("bitrate_48").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(Mp3Bitrate.KBPS_48, selectedConfig.value.bitrate)
+        composeRule.onNodeWithTag("bitrate_64").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bitrate_160").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("bitrate_256").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(Mp3Bitrate.KBPS_256, selectedConfig.value.bitrate)
+
+        composeRule.onNodeWithTag("samplerate_8000").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("samplerate_16000").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(Mp3SampleRate.HZ_16000, selectedConfig.value.sampleRate)
+        composeRule.onNodeWithTag("samplerate_32000").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(Mp3SampleRate.HZ_32000, selectedConfig.value.sampleRate)
+    }
+
+    @Test
+    fun `interview mode appears in settings dropdown and more options only when multiple built-in mics exist`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = VoiceRecorderViewModel(app)
+        vm.setBuiltInMicCountForTest(1)
+
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                VoiceRecorderApp(viewModel = vm)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Single built-in mic: hidden in More Options and hidden in Settings
+        composeRule.onNodeWithTag("more_options_button").performClick()
+        composeRule.onNodeWithTag("menu_interview_mode").assertDoesNotExist()
+        composeRule.onNodeWithTag("menu_settings").performClick()
+        composeRule.onNodeWithTag("settings_mic_mode_option").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_back_button").performClick()
+
+        // Dual built-in mics: visible in More Options as radio button and in Settings as Mode dropdown
+        vm.setBuiltInMicCountForTest(2)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("more_options_button").performClick()
+        composeRule.onNodeWithTag("menu_interview_mode").assertIsDisplayed().assertIsNotSelected()
+        composeRule.onNodeWithTag("menu_interview_mode").performClick()
+        composeRule.waitForIdle()
+        assertEquals(RecordingMicMode.INTERVIEW, vm.audioSettings.value.micMode)
+
+        composeRule.onNodeWithTag("more_options_button").performClick()
+        composeRule.onNodeWithTag("menu_interview_mode").assertIsSelected()
+        composeRule.onNodeWithTag("menu_settings").performClick()
+
+        composeRule.onNodeWithTag("settings_mic_mode_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Interview Mode").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_mic_mode_option").performClick()
+        composeRule.onNodeWithTag("settings_mic_mode_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("mic_mode_option_standard").performClick()
+        composeRule.waitForIdle()
+        assertEquals(RecordingMicMode.STANDARD, vm.audioSettings.value.micMode)
+    }
+
+    @Test
+    fun `settings audio switches default to on and toggle cleanly`() {
+        val audioSettings = androidx.compose.runtime.mutableStateOf(RecordingAudioSettings())
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                SettingsScreen(
+                    appTheme = AppThemeMode.DARK,
+                    qualityConfig = RecordingQualityConfig(),
+                    audioSettings = audioSettings.value,
+                    hasMultipleBuiltInMics = true,
+                    isRecordingActive = false,
+                    storageLocation = StorageLocation.INTERNAL,
+                    hasSdCard = false,
+                    onThemeSelected = {},
+                    onOpenQualitySettings = {},
+                    onMicModeSelected = { audioSettings.value = audioSettings.value.copy(micMode = it) },
+                    onNoiseReductionChanged = {
+                        audioSettings.value = audioSettings.value.copy(noiseReductionEnabled = it)
+                    },
+                    onNoiseCancellingChanged = {
+                        audioSettings.value = audioSettings.value.copy(noiseCancellingEnabled = it)
+                    },
+                    onPauseOnTalkBackSpeechChanged = {
+                        audioSettings.value = audioSettings.value.copy(pauseOnTalkBackSpeech = it)
+                    },
+                    onOpenGitHubSource = {},
+                    onSwitchToSdCard = {},
+                    onSwitchToInternalStorage = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(audioSettings.value.noiseReductionEnabled)
+        assertTrue(audioSettings.value.noiseCancellingEnabled)
+        assertTrue(audioSettings.value.pauseOnTalkBackSpeech)
+
+        composeRule.onNodeWithTag("settings_noise_reduction_row").performScrollTo().assertIsOn()
+        composeRule.onNodeWithTag("settings_noise_reduction_switch", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_noise_reduction_row").performClick()
+        assertFalse(audioSettings.value.noiseReductionEnabled)
+        composeRule.onNodeWithTag("settings_noise_reduction_row").assertIsOff()
+
+        composeRule.onNodeWithTag("settings_noise_cancelling_row").performScrollTo().assertIsOn()
+        composeRule.onNodeWithTag("settings_noise_cancelling_switch", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_noise_cancelling_row").performClick()
+        assertFalse(audioSettings.value.noiseCancellingEnabled)
+        composeRule.onNodeWithTag("settings_noise_cancelling_row").assertIsOff()
+
+        composeRule.onNodeWithText("Speak TalkBack sound while recording").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_talkback_pause_row").assertIsOn()
+        composeRule.onNodeWithTag("settings_talkback_pause_switch", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_talkback_pause_row").performClick()
+        assertFalse(audioSettings.value.pauseOnTalkBackSpeech)
+        composeRule.onNodeWithTag("settings_talkback_pause_row").assertIsOff()
+    }
+
+    @Test
+    fun `talkback pause coordinator auto pauses and resumes without overriding manual pause`() {
+        var pausedFlag = false
+        var pausedByTalkBackFlag = false
+        val coordinator = TalkBackPauseCoordinator(
+            onApplyPause = { byTalkBack ->
+                pausedFlag = true
+                pausedByTalkBackFlag = byTalkBack
+            },
+            onApplyResume = {
+                pausedFlag = false
+                pausedByTalkBackFlag = false
+            }
+        )
+
+        coordinator.startSession(pauseOnTalkBack = true)
+        assertTrue(coordinator.onTalkBackSpeakingStarted())
+        assertTrue(pausedFlag)
+        assertTrue(pausedByTalkBackFlag)
+
+        assertTrue(coordinator.onTalkBackSpeakingStopped())
+        assertFalse(pausedFlag)
+        assertFalse(pausedByTalkBackFlag)
+
+        // Manual pause must stay paused even if TalkBack speaks and stops
+        assertTrue(coordinator.manualPause())
+        assertTrue(pausedFlag)
+        assertFalse(pausedByTalkBackFlag)
+        assertFalse(coordinator.onTalkBackSpeakingStarted())
+        assertFalse(coordinator.onTalkBackSpeakingStopped())
+        assertTrue(pausedFlag)
+
+        assertTrue(coordinator.manualResume())
+        assertFalse(pausedFlag)
+
+        // Disabling TalkBack pause while auto-paused resumes cleanly
+        assertTrue(coordinator.onTalkBackSpeakingStarted())
+        assertTrue(pausedFlag)
+        assertTrue(coordinator.setPauseOnTalkBackEnabled(false))
+        assertFalse(pausedFlag)
     }
 }

@@ -339,7 +339,8 @@ fun RecordScreen(
                     ActiveRecordingStatusRow(
                         status = liveState.status,
                         fileName = liveState.activeFileName,
-                        encodedBytes = liveState.encodedBytes
+                        encodedBytes = liveState.encodedBytes,
+                        isPausedByTalkBack = liveState.isPausedByTalkBack
                     )
                 }
 
@@ -520,7 +521,8 @@ private fun TimerReadout(
 private fun ActiveRecordingStatusRow(
     status: RecorderStatus,
     fileName: String?,
-    encodedBytes: Long
+    encodedBytes: Long,
+    isPausedByTalkBack: Boolean = false
 ) {
     val dotAlpha = if (status == RecorderStatus.RECORDING) {
         val infiniteTransition = rememberInfiniteTransition(label = "recDot")
@@ -558,48 +560,61 @@ private fun ActiveRecordingStatusRow(
         border = BorderStroke(1.dp, statusTint.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = statusTint.copy(alpha = 0.14f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = statusTint.copy(alpha = 0.14f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(statusTint.copy(alpha = dotAlpha), CircleShape)
-                    )
-                    Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = statusTint
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(statusTint.copy(alpha = dotAlpha), CircleShape)
+                        )
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = statusTint
+                        )
+                    }
                 }
+                Text(
+                    text = fileName.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = FormatUtils.formatFileSize(encodedBytes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
             }
-            Text(
-                text = fileName.orEmpty(),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                text = FormatUtils.formatFileSize(encodedBytes),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
+            if (status == RecorderStatus.PAUSED && isPausedByTalkBack) {
+                Text(
+                    text = stringResource(R.string.status_paused_talkback),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.testTag("talkback_paused_status_label")
+                )
+            }
         }
     }
 }

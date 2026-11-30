@@ -31,7 +31,13 @@ data class SdCardInfo(
     val mediaStoreVolumeName: String?,
     val displayName: String,
     val directoryPath: String?
-)
+) {
+    val stableKey: String
+        get() = uuid?.takeIf { it.isNotBlank() }
+            ?: mediaStoreVolumeName?.takeIf { it.isNotBlank() }
+            ?: directoryPath?.takeIf { it.isNotBlank() }
+            ?: displayName
+}
 
 data class SavedRecordingResult(
     val fileName: String,

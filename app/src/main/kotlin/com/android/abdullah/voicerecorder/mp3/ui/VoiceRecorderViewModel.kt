@@ -1,12 +1,19 @@
 package com.android.abdullah.voicerecorder.mp3.ui
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.ServiceConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.IBinder
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.android.abdullah.voicerecorder.mp3.audio.AudioHardwareHelper
@@ -56,6 +63,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 enum class MainDestination {
@@ -85,7 +94,13 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     private var snoozeUntilMs = 0L
     private var lastUpdateCheckAtMs = 0L
     private var lastAutoOpenedTag: String? = null
-    private var hasPromptedSdCardThisSession = false
+    private val sdCardRefreshMutex = Mutex()
+    private var hasLocalStorageOverride = false
+    private var mediaBroadcastReceiver: BroadcastReceiver? = null
+    private var storageVolumeCallback: Any? = null
+
+    @Volatile
+    private var sdCardDetectorOverride: (() -> SdCardInfo?)? = null
 
     private val _liveRecordingState = MutableStateFlow(LiveRecordingState())
     val liveRecordingState: StateFlow<LiveRecordingState> = _liveRecordingState.asStateFlow()
@@ -113,8 +128,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     val sortOrder: StateFlow<SortOrder> = settingsRepository.sortOrderFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, SortOrder.NEWEST)
 
-    val storageLocation: StateFlow<StorageLocation> = settingsRepository.storageLocationFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, StorageLocation.INTERNAL)
+    private val _storageLocation = MutableStateFlow(StorageLocation.INTERNAL)
+    val storageLocation: StateFlow<StorageLocation> = _storageLocation.asStateFlow()
 
     private val _appTheme = MutableStateFlow(AppThemeMode.DARK)
     val appTheme: StateFlow<AppThemeMode> = _appTheme.asStateFlow()
@@ -215,10 +230,18 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             }
         }
         viewModelScope.launch {
+            settingsRepository.storageLocationFlow.collect { saved ->
+                if (!hasLocalStorageOverride) {
+                    _storageLocation.value = saved
+                }
+            }
+        }
+        viewModelScope.launch {
             audioSettings.collect { settings ->
                 _recordingService.value?.updateAudioProcessingSettings(settings)
             }
         }
+        registerSdCardMonitors()
         refreshBuiltInMicrophones()
         refreshSdCardStatus(promptIfNeeded = true)
         refreshRecordings()
@@ -283,21 +306,124 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    private fun registerSdCardMonitors() {
+        if (mediaBroadcastReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val action = intent?.action ?: return
+                    val isMount = action == Intent.ACTION_MEDIA_MOUNTED
+                    refreshSdCardStatus(promptIfNeeded = isMount)
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_MEDIA_MOUNTED)
+                addAction(Intent.ACTION_MEDIA_UNMOUNTED)
+                addAction(Intent.ACTION_MEDIA_REMOVED)
+                addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
+                addAction(Intent.ACTION_MEDIA_EJECT)
+                addDataScheme("file")
+            }
+            runCatching {
+                ContextCompat.registerReceiver(
+                    context,
+                    receiver,
+                    filter,
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+                mediaBroadcastReceiver = receiver
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && storageVolumeCallback == null) {
+            val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            if (storageManager != null) {
+                val callback = object : StorageManager.StorageVolumeCallback() {
+                    override fun onStateChanged(volume: StorageVolume) {
+                        if (volume.isRemovable && !volume.isPrimary) {
+                            val mounted = volume.state == Environment.MEDIA_MOUNTED
+                            refreshSdCardStatus(promptIfNeeded = mounted)
+                        }
+                    }
+                }
+                runCatching {
+                    storageManager.registerStorageVolumeCallback(
+                        ContextCompat.getMainExecutor(context),
+                        callback
+                    )
+                    storageVolumeCallback = callback
+                }
+            }
+        }
+    }
+
+    private fun unregisterSdCardMonitors() {
+        mediaBroadcastReceiver?.let { receiver ->
+            runCatching { context.unregisterReceiver(receiver) }
+            mediaBroadcastReceiver = null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            (storageVolumeCallback as? StorageManager.StorageVolumeCallback)?.let { callback ->
+                val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+                runCatching { storageManager?.unregisterStorageVolumeCallback(callback) }
+            }
+            storageVolumeCallback = null
+        }
+    }
+
     private fun refreshSdCardStatus(promptIfNeeded: Boolean) {
         viewModelScope.launch {
+            performRefreshSdCardStatus(promptIfNeeded = promptIfNeeded)
+        }
+    }
+
+    internal suspend fun refreshSdCardStatusNowForTest(promptIfNeeded: Boolean) {
+        performRefreshSdCardStatus(promptIfNeeded = promptIfNeeded)
+    }
+
+    internal fun setSdCardDetectorForTest(detector: (() -> SdCardInfo?)?) {
+        sdCardDetectorOverride = detector
+    }
+
+    private suspend fun performRefreshSdCardStatus(promptIfNeeded: Boolean) {
+        sdCardRefreshMutex.withLock {
             val detected = withContext(Dispatchers.IO) {
-                recordingsRepository.detectMountedSdCard()
+                sdCardDetectorOverride?.invoke() ?: recordingsRepository.detectMountedSdCard()
             }
             _sdCardInfo.value = detected
-            val currentLocation = settingsRepository.storageLocationFlow.first()
+
+            val currentLocation = if (hasLocalStorageOverride) {
+                _storageLocation.value
+            } else {
+                settingsRepository.storageLocationFlow.first().also { saved ->
+                    if (!hasLocalStorageOverride) {
+                        _storageLocation.value = saved
+                    }
+                }
+            }
+
             if (detected == null) {
                 _showSdCardPrompt.value = false
-            } else if (promptIfNeeded &&
-                !hasPromptedSdCardThisSession &&
-                currentLocation == StorageLocation.INTERNAL
-            ) {
-                hasPromptedSdCardThisSession = true
-                _showSdCardPrompt.value = true
+                settingsRepository.updateLastPromptedSdCardKey(null)
+                if (currentLocation == StorageLocation.SD_CARD) {
+                    hasLocalStorageOverride = true
+                    _storageLocation.value = StorageLocation.INTERNAL
+                    settingsRepository.updateStorageLocation(StorageLocation.INTERNAL)
+                    refreshRecordings()
+                    _uiMessages.tryEmit("SD card removed. Storage location switched to Internal Storage.")
+                }
+            } else {
+                val cardKey = detected.stableKey
+                if (currentLocation == StorageLocation.SD_CARD) {
+                    if (settingsRepository.lastPromptedSdCardKeyFlow.first() != cardKey) {
+                        settingsRepository.updateLastPromptedSdCardKey(cardKey)
+                    }
+                } else if (promptIfNeeded) {
+                    val lastPromptedKey = settingsRepository.lastPromptedSdCardKeyFlow.first()
+                    if (lastPromptedKey != cardKey) {
+                        settingsRepository.updateLastPromptedSdCardKey(cardKey)
+                        _showSdCardPrompt.value = true
+                    }
+                }
             }
         }
     }
@@ -314,10 +440,14 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         _showSdCardPrompt.value = false
         viewModelScope.launch {
             val sdCard = withContext(Dispatchers.IO) {
-                recordingsRepository.detectMountedSdCard()
+                sdCardDetectorOverride?.invoke() ?: recordingsRepository.detectMountedSdCard()
             }
             _sdCardInfo.value = sdCard
             if (sdCard == null) {
+                hasLocalStorageOverride = true
+                _storageLocation.value = StorageLocation.INTERNAL
+                settingsRepository.updateStorageLocation(StorageLocation.INTERNAL)
+                settingsRepository.updateLastPromptedSdCardKey(null)
                 _uiMessages.tryEmit("SD card not found")
                 return@launch
             }
@@ -326,7 +456,10 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 recordingsRepository.canWriteSdCardDirectly(sdCard, savedTree)
             }
             if (canWrite) {
+                hasLocalStorageOverride = true
+                _storageLocation.value = StorageLocation.SD_CARD
                 settingsRepository.updateStorageLocation(StorageLocation.SD_CARD)
+                settingsRepository.updateLastPromptedSdCardKey(sdCard.stableKey)
                 refreshRecordings()
                 _uiMessages.tryEmit("Storage location changed to SD card")
             } else {
@@ -337,6 +470,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
 
     fun onSdCardTreeSelected(uri: Uri?) {
         if (uri == null) return
+        hasLocalStorageOverride = true
+        _storageLocation.value = StorageLocation.SD_CARD
         viewModelScope.launch {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             runCatching {
@@ -344,6 +479,7 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             }
             settingsRepository.updateSdCardTreeUri(uri.toString())
             settingsRepository.updateStorageLocation(StorageLocation.SD_CARD)
+            _sdCardInfo.value?.let { settingsRepository.updateLastPromptedSdCardKey(it.stableKey) }
             refreshRecordings()
             _uiMessages.tryEmit("Storage location changed to SD card")
         }
@@ -354,6 +490,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             _uiMessages.tryEmit("Stop current recording before changing storage location")
             return
         }
+        hasLocalStorageOverride = true
+        _storageLocation.value = StorageLocation.INTERNAL
         viewModelScope.launch {
             settingsRepository.updateStorageLocation(StorageLocation.INTERNAL)
             refreshRecordings()
@@ -616,6 +754,7 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun openSettingsScreen() {
+        refreshSdCardStatus(promptIfNeeded = false)
         _showSettingsScreen.value = true
     }
 
@@ -1008,6 +1147,7 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
 
     override fun onCleared() {
         super.onCleared()
+        unregisterSdCardMonitors()
         updateCheckJob?.cancel()
         periodicUpdateJob?.cancel()
         updateDownloadJob?.cancel()

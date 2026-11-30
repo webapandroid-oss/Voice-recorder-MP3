@@ -654,14 +654,16 @@ class Mp3RecordingService : Service() {
                 preProcessor.attachToAudioSession(
                     audioSessionId = rec.audioSessionId,
                     noiseReductionEnabled = activeAudioSettings.noiseReductionEnabled,
-                    noiseCancellingEnabled = activeAudioSettings.noiseCancellingEnabled
+                    noiseCancellingEnabled = activeAudioSettings.noiseCancellingEnabled,
+                    isInterviewMode = useInterviewMode
                 )
             }
             secondaryRecord?.let { rec ->
                 preProcessor.attachToAudioSession(
                     audioSessionId = rec.audioSessionId,
                     noiseReductionEnabled = activeAudioSettings.noiseReductionEnabled,
-                    noiseCancellingEnabled = activeAudioSettings.noiseCancellingEnabled
+                    noiseCancellingEnabled = activeAudioSettings.noiseCancellingEnabled,
+                    isInterviewMode = useInterviewMode
                 )
             }
 
@@ -701,11 +703,14 @@ class Mp3RecordingService : Service() {
                         commonFrames * 2
                     } else {
                         for (i in 0 until commonFrames) {
-                            val s1 = monoBuf1[i].toInt()
-                            val mixed = if (r2 > 0) (s1 + monoBuf2[i].toInt()) / 2 else s1
-                            encodePcmBuf[i] = mixed
-                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                                .toShort()
+                            val s1 = monoBuf1[i].toFloat()
+                            val mixed = if (r2 > 0) {
+                                // Balanced interview summing prevents a single speaker from losing -6 dB
+                                (s1 + monoBuf2[i].toFloat()) * 0.65f
+                            } else {
+                                s1
+                            }
+                            encodePcmBuf[i] = AudioPreProcessor.softClampPcm16(mixed)
                         }
                         commonFrames
                     }
@@ -723,11 +728,10 @@ class Mp3RecordingService : Service() {
                         readCount
                     } else if (captureChannels == 2 && outChannels == 1) {
                         val frames = readCount / 2
+                        val mixWeight = if (useInterviewMode) 0.65f else 0.5f
                         for (i in 0 until frames) {
-                            val mixed = (rawCaptureBuf[i * 2].toInt() + rawCaptureBuf[i * 2 + 1].toInt()) / 2
-                            encodePcmBuf[i] = mixed
-                                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                                .toShort()
+                            val mixed = (rawCaptureBuf[i * 2].toFloat() + rawCaptureBuf[i * 2 + 1].toFloat()) * mixWeight
+                            encodePcmBuf[i] = AudioPreProcessor.softClampPcm16(mixed)
                         }
                         frames
                     } else {
@@ -748,6 +752,8 @@ class Mp3RecordingService : Service() {
                     samples = encodePcmBuf,
                     sampleCount = encodeSampleCount,
                     channels = outChannels,
+                    sampleRateHz = sampleRate,
+                    isInterviewMode = useInterviewMode,
                     noiseReductionEnabled = currentSettings.noiseReductionEnabled,
                     noiseCancellingEnabled = currentSettings.noiseCancellingEnabled
                 )

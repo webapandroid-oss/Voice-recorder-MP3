@@ -16,9 +16,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.android.abdullah.voicerecorder.mp3.audio.AudioPreProcessor
 import com.android.abdullah.voicerecorder.mp3.data.GitHubUpdateRepository
 import com.android.abdullah.voicerecorder.mp3.data.InstalledVersionInfo
 import com.android.abdullah.voicerecorder.mp3.data.RecordingsRepository
+import com.android.abdullah.voicerecorder.mp3.data.SdCardInfo
+import com.android.abdullah.voicerecorder.mp3.data.SettingsRepository
 import com.android.abdullah.voicerecorder.mp3.model.AppThemeMode
 import com.android.abdullah.voicerecorder.mp3.model.GitHubReleaseInfo
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Bitrate
@@ -66,9 +69,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 1_0_7 with versionCode 10`() {
-        assertEquals(10, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.7", BuildConfig.VERSION_NAME)
+    fun `app version is 1_0_8 with versionCode 11`() {
+        assertEquals(11, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.8", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -521,7 +524,7 @@ class ExampleRobolectricTest {
             tagName = "v1.0.9-build.99",
             releaseName = "Voice Recorder v1.0.9",
             versionName = "1.0.9",
-            versionCode = 10L,
+            versionCode = 12L,
             releaseNotes = "Instant update available verification",
             publishedAt = "2026-11-26T06:00:00Z",
             apkAssetName = "voice-recorder-v1.0.9-release.apk",
@@ -715,5 +718,145 @@ class ExampleRobolectricTest {
         assertTrue(pausedFlag)
         assertTrue(coordinator.setPauseOnTalkBackEnabled(false))
         assertFalse(pausedFlag)
+    }
+
+    @Test
+    fun `sd card prompt appears once per insertion and resets only after removal`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val fakeSdCard = SdCardInfo(
+            uuid = "1A2B-3C4D",
+            mediaStoreVolumeName = "1a2b-3c4d",
+            displayName = "Portable SD",
+            directoryPath = "/storage/1A2B-3C4D"
+        )
+
+        kotlinx.coroutines.runBlocking {
+            val settingsRepo = SettingsRepository(app)
+            settingsRepo.updateStorageLocation(StorageLocation.INTERNAL)
+            settingsRepo.updateLastPromptedSdCardKey(null)
+
+            var mounted: SdCardInfo? = fakeSdCard
+            val vmFirstLaunch = VoiceRecorderViewModel(app).apply {
+                setSdCardDetectorForTest { mounted }
+            }
+            vmFirstLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = true)
+            assertTrue(vmFirstLaunch.showSdCardPrompt.value)
+            vmFirstLaunch.dismissSdCardPrompt()
+            assertFalse(vmFirstLaunch.showSdCardPrompt.value)
+
+            // Reopening app while same SD card stays mounted must NOT re-prompt
+            val vmSecondLaunch = VoiceRecorderViewModel(app).apply {
+                setSdCardDetectorForTest { mounted }
+            }
+            vmSecondLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = true)
+            assertFalse(vmSecondLaunch.showSdCardPrompt.value)
+
+            // Removing SD card clears persisted prompt key
+            mounted = null
+            vmSecondLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = false)
+            assertFalse(vmSecondLaunch.showSdCardPrompt.value)
+
+            // Re-inserting SD card prompts once again
+            mounted = fakeSdCard
+            vmSecondLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = true)
+            assertTrue(vmSecondLaunch.showSdCardPrompt.value)
+        }
+    }
+
+    @Test
+    fun `removing sd card automatically switches storage location back to internal storage`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        var mounted: SdCardInfo? = null
+
+        kotlinx.coroutines.runBlocking {
+            val settingsRepo = SettingsRepository(app)
+            settingsRepo.updateStorageLocation(StorageLocation.SD_CARD)
+
+            val vm = VoiceRecorderViewModel(app).apply {
+                setSdCardDetectorForTest { mounted }
+            }
+            vm.refreshSdCardStatusNowForTest(promptIfNeeded = false)
+
+            assertEquals(StorageLocation.INTERNAL, vm.storageLocation.value)
+        }
+
+        // SettingsScreen also shows Internal Storage (never stale SD Card) when no SD card is mounted
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                SettingsScreen(
+                    appTheme = AppThemeMode.DARK,
+                    qualityConfig = RecordingQualityConfig(),
+                    audioSettings = RecordingAudioSettings(),
+                    hasMultipleBuiltInMics = false,
+                    isRecordingActive = false,
+                    storageLocation = StorageLocation.SD_CARD,
+                    hasSdCard = false,
+                    onThemeSelected = {},
+                    onOpenQualitySettings = {},
+                    onOpenGitHubSource = {},
+                    onSwitchToSdCard = {},
+                    onSwitchToInternalStorage = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_storage_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Internal Storage").assertIsDisplayed()
+        composeRule.onNodeWithText("SD Card").assertDoesNotExist()
+    }
+
+    @Test
+    fun `interview mode audio preprocessor preserves vocal clarity while reducing steady noise`() {
+        val processor = AudioPreProcessor()
+        val sampleRate = 44100
+
+        // 1. Speech-band 1000 Hz sine wave (~ -15 dBFS) must remain clear and unchopped
+        val speechCount = sampleRate / 5 // 200 ms
+        val speechSamples = ShortArray(speechCount) { i ->
+            (6000.0 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * i / sampleRate)).toInt().toShort()
+        }
+        val inputSpeechRms = kotlin.math.sqrt(speechSamples.map { it.toDouble() * it }.average())
+
+        processor.processPcm16InPlace(
+            samples = speechSamples,
+            sampleCount = speechCount,
+            channels = 1,
+            sampleRateHz = sampleRate,
+            isInterviewMode = true,
+            noiseReductionEnabled = true,
+            noiseCancellingEnabled = true
+        )
+        val outputSpeechRms = kotlin.math.sqrt(speechSamples.map { it.toDouble() * it }.average())
+        assertTrue(
+            "Expected vocal clarity RMS preserved (>= 90% of input), was $outputSpeechRms vs $inputSpeechRms",
+            outputSpeechRms >= inputSpeechRms * 0.90
+        )
+
+        // 2. After speech stops, 500 ms of low-level background hiss + 40 Hz rumble should attenuate smoothly
+        val noiseProcessor = AudioPreProcessor()
+        val noiseCount = sampleRate / 2 // 500 ms
+        val noiseSamples = ShortArray(noiseCount) { i ->
+            val rumble = 120.0 * kotlin.math.sin(2.0 * Math.PI * 40.0 * i / sampleRate)
+            val hiss = if (i % 2 == 0) 30.0 else -30.0
+            (rumble + hiss).toInt().toShort()
+        }
+        val inputNoiseRms = kotlin.math.sqrt(noiseSamples.map { it.toDouble() * it }.average())
+        noiseProcessor.processPcm16InPlace(
+            samples = noiseSamples,
+            sampleCount = noiseCount,
+            channels = 1,
+            sampleRateHz = sampleRate,
+            isInterviewMode = true,
+            noiseReductionEnabled = true,
+            noiseCancellingEnabled = true
+        )
+        // Measure tail after smooth release settles
+        val tail = noiseSamples.sliceArray((noiseCount / 2) until noiseCount)
+        val outputTailRms = kotlin.math.sqrt(tail.map { it.toDouble() * it }.average())
+        assertTrue(
+            "Expected Interview Mode to attenuate low rumble/hiss smoothly, tail=$outputTailRms vs in=$inputNoiseRms",
+            outputTailRms < inputNoiseRms * 0.70
+        )
     }
 }

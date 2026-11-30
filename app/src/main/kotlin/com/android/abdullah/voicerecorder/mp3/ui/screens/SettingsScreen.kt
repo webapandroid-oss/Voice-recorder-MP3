@@ -348,31 +348,31 @@ fun SettingsScreen(
                     }
                 }
 
-                if (hasSdCard || storageLocation == StorageLocation.SD_CARD) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    val isSdCard = hasSdCard && storageLocation == StorageLocation.SD_CARD
+                    SettingsRowItem(
+                        icon = if (isSdCard) Icons.Outlined.SdCard else Icons.Outlined.PhoneAndroid,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_storage_title),
+                        subtitle = stringResource(
+                            if (isSdCard) R.string.storage_sd_card_label else R.string.storage_internal_label
                         ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        val isSdCard = storageLocation == StorageLocation.SD_CARD
-                        SettingsRowItem(
-                            icon = if (isSdCard) Icons.Outlined.SdCard else Icons.Outlined.PhoneAndroid,
-                            iconTint = MaterialTheme.colorScheme.secondary,
-                            iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_storage_title),
-                            subtitle = stringResource(
-                                if (isSdCard) R.string.storage_sd_card_label else R.string.storage_internal_label
-                            ),
-                            trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            onClick = {
-                                if (isSdCard) onSwitchToInternalStorage() else onSwitchToSdCard()
-                            },
-                            modifier = Modifier.testTag("settings_storage_option")
-                        )
-                    }
+                        trailingIcon = if (hasSdCard) Icons.AutoMirrored.Filled.KeyboardArrowRight else null,
+                        onClick = if (hasSdCard) {
+                            { if (isSdCard) onSwitchToInternalStorage() else onSwitchToSdCard() }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.testTag("settings_storage_option")
+                    )
                 }
             }
         }
@@ -432,15 +432,17 @@ private fun SettingsRowItem(
     iconContainerColor: Color,
     title: String,
     subtitle: String,
-    trailingIcon: ImageVector,
-    onClick: () -> Unit,
+    trailingIcon: ImageVector?,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 72.dp)
-            .clickable(role = Role.Button, onClick = onClick)
+            .let { base ->
+                if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base
+            }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -480,12 +482,14 @@ private fun SettingsRowItem(
             )
         }
 
-        Icon(
-            imageVector = trailingIcon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
+        if (trailingIcon != null) {
+            Icon(
+                imageVector = trailingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

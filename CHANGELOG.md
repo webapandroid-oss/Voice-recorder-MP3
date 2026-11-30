@@ -2,6 +2,13 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [1.0.8] - 2026-11-30 (Version Code 11)
+
+### Fixed
+- **SD Card Prompt Shown Once Per Insertion:** Persisted the prompted SD card identifier so `"Save recordings to SD cards?"` appears once when an SD card is inserted and does not repeat on every app launch unless the SD card is removed and re-inserted.
+- **Automatic Fallback to Internal Storage on SD Card Removal:** Automatically switches **Storage Location** back to **Internal Storage** (including in **Settings**) whenever the SD card is removed or unmounted.
+- **Interview Mode Noise Cancelling & Noise Reduction Optimization:** Bypassed harsh VoIP hardware echo cancellation/suppression during **Interview Mode**, upgraded PCM processing to per-channel envelope tracking with speech hangover and sample-rate-calibrated high-pass + vocal clarity filtering, and balanced dual-mic mono mixing so interview voices sound clear and natural without watery noise distortion.
+
 ## [1.0.7] - 2026-11-29 (Version Code 10)
 
 ### Added

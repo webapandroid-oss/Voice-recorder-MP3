@@ -36,6 +36,7 @@ class SettingsRepository(private val context: Context) {
         val NOISE_REDUCTION_ENABLED = booleanPreferencesKey("noise_reduction_enabled")
         val NOISE_CANCELLING_ENABLED = booleanPreferencesKey("noise_cancelling_enabled")
         val PAUSE_ON_TALKBACK_SPEECH = booleanPreferencesKey("pause_on_talkback_speech")
+        val LAST_PROMPTED_SD_CARD_KEY = stringPreferencesKey("last_prompted_sd_card_key")
     }
 
     val qualityConfigFlow: Flow<RecordingQualityConfig> = context.recorderDataStore.data.map { prefs ->
@@ -67,6 +68,10 @@ class SettingsRepository(private val context: Context) {
 
     val sdCardTreeUriFlow: Flow<String?> = context.recorderDataStore.data.map { prefs ->
         prefs[Keys.SD_CARD_TREE_URI]
+    }
+
+    val lastPromptedSdCardKeyFlow: Flow<String?> = context.recorderDataStore.data.map { prefs ->
+        prefs[Keys.LAST_PROMPTED_SD_CARD_KEY]
     }
 
     val appThemeFlow: Flow<AppThemeMode> = context.recorderDataStore.data.map { prefs ->
@@ -134,6 +139,16 @@ class SettingsRepository(private val context: Context) {
                 prefs.remove(Keys.SD_CARD_TREE_URI)
             } else {
                 prefs[Keys.SD_CARD_TREE_URI] = treeUri
+            }
+        }
+    }
+
+    suspend fun updateLastPromptedSdCardKey(key: String?) {
+        context.recorderDataStore.edit { prefs ->
+            if (key.isNullOrBlank()) {
+                prefs.remove(Keys.LAST_PROMPTED_SD_CARD_KEY)
+            } else {
+                prefs[Keys.LAST_PROMPTED_SD_CARD_KEY] = key
             }
         }
     }

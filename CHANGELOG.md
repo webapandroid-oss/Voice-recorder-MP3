@@ -2,6 +2,12 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [1.0.8.1] - 2026-11-30 (Version Code 12)
+
+### Improved
+- **Zero-Leakage TalkBack Speech & Sound Feedback Auto-Pause:** Upgraded **Speak TalkBack sound while recording** to monitor both `USAGE_ASSISTANCE_ACCESSIBILITY` and TalkBack `USAGE_ASSISTANCE_SONIFICATION` sound effects on a dedicated urgent-audio thread, backed by a 140 ms pre-encode lookahead rollback buffer and post-resume guard so TalkBack earcons and speech onset never leak into recordings.
+- **Instant Auto-Pause & Auto-Resume:** Reduced TalkBack resume debounce to 110 ms with active playback safety re-checks so recording pauses and resumes in the blink of an eye.
+
 ## [1.0.8] - 2026-11-30 (Version Code 11)
 
 ### Fixed

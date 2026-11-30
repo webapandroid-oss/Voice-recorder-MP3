@@ -92,6 +92,6 @@
     <string name="settings_noise_cancelling_title">Noise Cancelling</string>
     <string name="settings_noise_cancelling_subtitle">Suppresses ambient noise and acoustic echo while recording</string>
     <string name="settings_talkback_pause_title">Speak TalkBack sound while recording</string>
-    <string name="settings_talkback_pause_subtitle">Automatically pauses recording while TalkBack speaks so screen reader sound is not recorded</string>
+    <string name="settings_talkback_pause_subtitle">Instantly pauses recording during TalkBack speech and sound feedback and resumes right after so no screen reader audio is recorded</string>
     <string name="status_paused_talkback">Paused while TalkBack is speaking</string>
 </resources>

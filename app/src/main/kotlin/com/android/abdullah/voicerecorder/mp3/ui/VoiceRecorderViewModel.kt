@@ -376,18 +376,25 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
-    internal suspend fun refreshSdCardStatusNowForTest(promptIfNeeded: Boolean) {
-        performRefreshSdCardStatus(promptIfNeeded = promptIfNeeded)
+    internal fun refreshSdCardStatusForTest(promptIfNeeded: Boolean): Job {
+        return viewModelScope.launch {
+            performRefreshSdCardStatus(promptIfNeeded = promptIfNeeded)
+        }
     }
 
     internal fun setSdCardDetectorForTest(detector: (() -> SdCardInfo?)?) {
         sdCardDetectorOverride = detector
     }
 
+    internal fun clearForTest() {
+        onCleared()
+    }
+
     private suspend fun performRefreshSdCardStatus(promptIfNeeded: Boolean) {
         sdCardRefreshMutex.withLock {
             val detected = withContext(Dispatchers.IO) {
-                sdCardDetectorOverride?.invoke() ?: recordingsRepository.detectMountedSdCard()
+                (sdCardDetectorOverride ?: defaultSdCardDetectorForTest)?.invoke()
+                    ?: recordingsRepository.detectMountedSdCard()
             }
             _sdCardInfo.value = detected
 
@@ -440,7 +447,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         _showSdCardPrompt.value = false
         viewModelScope.launch {
             val sdCard = withContext(Dispatchers.IO) {
-                sdCardDetectorOverride?.invoke() ?: recordingsRepository.detectMountedSdCard()
+                (sdCardDetectorOverride ?: defaultSdCardDetectorForTest)?.invoke()
+                    ?: recordingsRepository.detectMountedSdCard()
             }
             _sdCardInfo.value = sdCard
             if (sdCard == null) {
@@ -1169,5 +1177,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
         private const val BACKGROUND_CHECK_INTERVAL_MS = 60L * 1000L
         private const val FOREGROUND_CHECK_COOLDOWN_MS = 30L * 1000L
         private const val SNOOZE_UPDATE_LATER_MS = 5L * 60L * 1000L
+
+        @Volatile
+        internal var defaultSdCardDetectorForTest: (() -> SdCardInfo?)? = null
     }
 }

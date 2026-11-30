@@ -3,6 +3,7 @@ package com.android.abdullah.voicerecorder.mp3
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -33,7 +34,9 @@ import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.model.UpdateUiState
 import com.android.abdullah.voicerecorder.mp3.service.LiveRecordingState
+import com.android.abdullah.voicerecorder.mp3.service.PcmLookaheadBuffer
 import com.android.abdullah.voicerecorder.mp3.service.TalkBackPauseCoordinator
+import com.android.abdullah.voicerecorder.mp3.service.isTalkBackAudioPlayback
 import com.android.abdullah.voicerecorder.mp3.ui.VoiceRecorderApp
 import com.android.abdullah.voicerecorder.mp3.ui.VoiceRecorderViewModel
 import com.android.abdullah.voicerecorder.mp3.ui.components.QualitySettingsSheet
@@ -41,11 +44,13 @@ import com.android.abdullah.voicerecorder.mp3.ui.screens.RecordScreen
 import com.android.abdullah.voicerecorder.mp3.ui.screens.SettingsScreen
 import com.android.abdullah.voicerecorder.mp3.ui.screens.UpdateScreen
 import com.android.abdullah.voicerecorder.mp3.ui.theme.VoiceRecorderTheme
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -69,9 +74,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 1_0_8 with versionCode 11`() {
-        assertEquals(11, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.8", BuildConfig.VERSION_NAME)
+    fun `app version is 1_0_8_1 with versionCode 12`() {
+        assertEquals(12, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.8.1", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -720,6 +725,16 @@ class ExampleRobolectricTest {
         assertFalse(pausedFlag)
     }
 
+    private fun awaitJobAndPumpMainLooper(job: kotlinx.coroutines.Job) {
+        val deadline = System.currentTimeMillis() + 8000L
+        while (!job.isCompleted && System.currentTimeMillis() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertTrue("Timed out waiting for coroutine job", job.isCompleted)
+    }
+
     @Test
     fun `sd card prompt appears once per insertion and resets only after removal`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
@@ -730,54 +745,67 @@ class ExampleRobolectricTest {
             directoryPath = "/storage/1A2B-3C4D"
         )
 
-        kotlinx.coroutines.runBlocking {
+        var mounted: SdCardInfo? = fakeSdCard
+        VoiceRecorderViewModel.defaultSdCardDetectorForTest = { mounted }
+        var vmFirstLaunch: VoiceRecorderViewModel? = null
+        var vmSecondLaunch: VoiceRecorderViewModel? = null
+        try {
             val settingsRepo = SettingsRepository(app)
-            settingsRepo.updateStorageLocation(StorageLocation.INTERNAL)
-            settingsRepo.updateLastPromptedSdCardKey(null)
+            awaitJobAndPumpMainLooper(
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    settingsRepo.updateStorageLocation(StorageLocation.INTERNAL)
+                    settingsRepo.updateLastPromptedSdCardKey(null)
+                }
+            )
 
-            var mounted: SdCardInfo? = fakeSdCard
-            val vmFirstLaunch = VoiceRecorderViewModel(app).apply {
-                setSdCardDetectorForTest { mounted }
-            }
-            vmFirstLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = true)
+            vmFirstLaunch = VoiceRecorderViewModel(app)
+            awaitJobAndPumpMainLooper(vmFirstLaunch.refreshSdCardStatusForTest(promptIfNeeded = true))
             assertTrue(vmFirstLaunch.showSdCardPrompt.value)
             vmFirstLaunch.dismissSdCardPrompt()
             assertFalse(vmFirstLaunch.showSdCardPrompt.value)
+            vmFirstLaunch.clearForTest()
+            vmFirstLaunch = null
 
             // Reopening app while same SD card stays mounted must NOT re-prompt
-            val vmSecondLaunch = VoiceRecorderViewModel(app).apply {
-                setSdCardDetectorForTest { mounted }
-            }
-            vmSecondLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = true)
+            vmSecondLaunch = VoiceRecorderViewModel(app)
+            awaitJobAndPumpMainLooper(vmSecondLaunch.refreshSdCardStatusForTest(promptIfNeeded = true))
             assertFalse(vmSecondLaunch.showSdCardPrompt.value)
 
             // Removing SD card clears persisted prompt key
             mounted = null
-            vmSecondLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = false)
+            awaitJobAndPumpMainLooper(vmSecondLaunch.refreshSdCardStatusForTest(promptIfNeeded = false))
             assertFalse(vmSecondLaunch.showSdCardPrompt.value)
 
             // Re-inserting SD card prompts once again
             mounted = fakeSdCard
-            vmSecondLaunch.refreshSdCardStatusNowForTest(promptIfNeeded = true)
+            awaitJobAndPumpMainLooper(vmSecondLaunch.refreshSdCardStatusForTest(promptIfNeeded = true))
             assertTrue(vmSecondLaunch.showSdCardPrompt.value)
+        } finally {
+            vmFirstLaunch?.clearForTest()
+            vmSecondLaunch?.clearForTest()
+            VoiceRecorderViewModel.defaultSdCardDetectorForTest = null
         }
     }
 
     @Test
     fun `removing sd card automatically switches storage location back to internal storage`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
-        var mounted: SdCardInfo? = null
-
-        kotlinx.coroutines.runBlocking {
+        VoiceRecorderViewModel.defaultSdCardDetectorForTest = { null }
+        var vm: VoiceRecorderViewModel? = null
+        try {
             val settingsRepo = SettingsRepository(app)
-            settingsRepo.updateStorageLocation(StorageLocation.SD_CARD)
+            awaitJobAndPumpMainLooper(
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    settingsRepo.updateStorageLocation(StorageLocation.SD_CARD)
+                }
+            )
 
-            val vm = VoiceRecorderViewModel(app).apply {
-                setSdCardDetectorForTest { mounted }
-            }
-            vm.refreshSdCardStatusNowForTest(promptIfNeeded = false)
-
+            vm = VoiceRecorderViewModel(app)
+            awaitJobAndPumpMainLooper(vm.refreshSdCardStatusForTest(promptIfNeeded = false))
             assertEquals(StorageLocation.INTERNAL, vm.storageLocation.value)
+        } finally {
+            vm?.clearForTest()
+            VoiceRecorderViewModel.defaultSdCardDetectorForTest = null
         }
 
         // SettingsScreen also shows Internal Storage (never stale SD Card) when no SD card is mounted
@@ -858,5 +886,77 @@ class ExampleRobolectricTest {
             "Expected Interview Mode to attenuate low rumble/hiss smoothly, tail=$outputTailRms vs in=$inputNoiseRms",
             outputTailRms < inputNoiseRms * 0.70
         )
+    }
+
+    @Test
+    fun `talkback detector catches both accessibility speech and sound feedback earcons`() {
+        // Direct accessibility usage always detected
+        assertTrue(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
+                contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
+                accessibilityActive = false
+            )
+        )
+        // TalkBack SoundPool earcons (USAGE_ASSISTANCE_SONIFICATION) detected when accessibility is active
+        assertTrue(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_ASSISTANCE_SONIFICATION,
+                contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                accessibilityActive = true
+            )
+        )
+        // Regular sonification when TalkBack/accessibility is off must NOT trigger pause
+        assertFalse(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_ASSISTANCE_SONIFICATION,
+                contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                accessibilityActive = false
+            )
+        )
+        // Media playback is unrelated to TalkBack
+        assertFalse(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_MEDIA,
+                contentType = AudioAttributes.CONTENT_TYPE_MUSIC,
+                accessibilityActive = true
+            )
+        )
+    }
+
+    @Test
+    fun `pcm lookahead buffer retroactively discards talkback earcon chunks before mp3 encode`() {
+        val buffer = PcmLookaheadBuffer(maxBufferedChunks = 3)
+        val gen0 = buffer.currentGeneration()
+
+        val c1 = shortArrayOf(10, 20)
+        val c2 = shortArrayOf(30, 40)
+        val c3 = shortArrayOf(50, 60)
+        val earcon = shortArrayOf(9000, -9000)
+
+        assertNull(buffer.pushOrEmit(c1, c1.size, gen0))
+        assertNull(buffer.pushOrEmit(c2, c2.size, gen0))
+        assertNull(buffer.pushOrEmit(c3, c3.size, gen0))
+
+        // 4th chunk pushes oldest clean chunk c1 out to encoder
+        val emitted = buffer.pushOrEmit(earcon, earcon.size, gen0)
+        assertNotNull(emitted)
+        assertEquals(10.toShort(), emitted!![0])
+
+        // TalkBack earcon fires -> clears buffered c2, c3, earcon and bumps generation
+        val dropped = buffer.clearAndBumpGeneration()
+        assertEquals(3, dropped)
+
+        // Any in-flight chunk read under old gen0 is rejected even after clear
+        assertNull(buffer.pushOrEmit(earcon, earcon.size, gen0))
+        assertTrue(buffer.drainAll().isEmpty())
+
+        // After resume under new generation, clean chunks encode and drain properly on stop
+        val gen1 = buffer.currentGeneration()
+        val cleanAfterResume = shortArrayOf(111, 222)
+        assertNull(buffer.pushOrEmit(cleanAfterResume, cleanAfterResume.size, gen1))
+        val drained = buffer.drainAll()
+        assertEquals(1, drained.size)
+        assertEquals(111.toShort(), drained[0][0])
     }
 }

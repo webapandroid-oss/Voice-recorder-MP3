@@ -1,5 +1,6 @@
 package com.android.abdullah.voicerecorder.mp3.service
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -18,9 +19,11 @@ import android.media.MediaRecorder
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationCompat
 import com.android.abdullah.voicerecorder.mp3.MainActivity
 import com.android.abdullah.voicerecorder.mp3.R
@@ -182,6 +185,89 @@ internal class TalkBackPauseCoordinator(
     }
 }
 
+internal fun isTalkBackAudioPlayback(
+    usage: Int,
+    contentType: Int,
+    accessibilityActive: Boolean
+): Boolean {
+    if (usage == AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY) return true
+    if (!accessibilityActive) return false
+    if (usage == AudioAttributes.USAGE_ASSISTANCE_SONIFICATION) return true
+    if (contentType == AudioAttributes.CONTENT_TYPE_SONIFICATION &&
+        (usage == AudioAttributes.USAGE_UNKNOWN ||
+            usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE ||
+            usage == AudioAttributes.USAGE_NOTIFICATION_EVENT)
+    ) {
+        return true
+    }
+    return false
+}
+
+/**
+ * Thread-safe short pre-encode PCM lookahead queue (~140 ms) that lets TalkBack earcons
+ * and speech attacks be discarded retroactively before they ever reach the MP3 encoder.
+ */
+internal class PcmLookaheadBuffer(
+    private var maxBufferedChunks: Int
+) {
+    private val lock = Any()
+    private val chunks = ArrayDeque<ShortArray>()
+    private var generation = 0L
+
+    fun currentGeneration(): Long = synchronized(lock) { generation }
+
+    fun setMaxBufferedChunks(maxChunks: Int): List<ShortArray> {
+        synchronized(lock) {
+            maxBufferedChunks = maxChunks.coerceAtLeast(0)
+            if (chunks.size <= maxBufferedChunks) return emptyList()
+            val excess = mutableListOf<ShortArray>()
+            while (chunks.size > maxBufferedChunks) {
+                excess.add(chunks.removeFirst())
+            }
+            return excess
+        }
+    }
+
+    fun pushOrEmit(
+        pcmSamples: ShortArray,
+        sampleCount: Int,
+        expectedGeneration: Long
+    ): ShortArray? {
+        if (sampleCount <= 0) return null
+        synchronized(lock) {
+            if (expectedGeneration != generation) return null
+            val copy = pcmSamples.copyOf(sampleCount)
+            if (maxBufferedChunks <= 0) {
+                return copy
+            }
+            chunks.addLast(copy)
+            return if (chunks.size > maxBufferedChunks) {
+                chunks.removeFirst()
+            } else {
+                null
+            }
+        }
+    }
+
+    fun clearAndBumpGeneration(): Int {
+        synchronized(lock) {
+            val dropped = chunks.size
+            chunks.clear()
+            generation++
+            return dropped
+        }
+    }
+
+    fun drainAll(): List<ShortArray> {
+        synchronized(lock) {
+            if (chunks.isEmpty()) return emptyList()
+            val all = chunks.toList()
+            chunks.clear()
+            return all
+        }
+    }
+}
+
 class Mp3RecordingService : Service() {
 
     inner class LocalBinder : Binder() {
@@ -214,15 +300,26 @@ class Mp3RecordingService : Service() {
     @Volatile
     private var activePreProcessor: AudioPreProcessor? = null
 
+    @Volatile
+    private var activeLookaheadBuffer: PcmLookaheadBuffer? = null
+
+    @Volatile
+    private var postResumeSkipChunks = 0
+
+    @Volatile
+    private var manualFlushRequested = false
+
     private var recordingJob: Job? = null
     private var timerJob: Job? = null
     private var talkBackResumeDebounceJob: Job? = null
+    private var talkBackSafetyPollJob: Job? = null
     private var currentTarget: DirectRecordingTarget? = null
 
     private var accumulatedElapsedMs = 0L
     private var lastSegmentStartClockMs = 0L
 
     private var audioPlaybackCallback: Any? = null
+    private var playbackMonitorThread: HandlerThread? = null
 
     private val talkBackCoordinator = TalkBackPauseCoordinator(
         onApplyPause = { pausedByTalkBack ->
@@ -284,7 +381,12 @@ class Mp3RecordingService : Service() {
         isCapturing = true
         isPaused = false
         shouldDiscard = false
+        postResumeSkipChunks = 0
+        manualFlushRequested = false
         talkBackResumeDebounceJob?.cancel()
+        talkBackResumeDebounceJob = null
+        talkBackSafetyPollJob?.cancel()
+        talkBackSafetyPollJob = null
         talkBackCoordinator.startSession(pauseOnTalkBack = audioSettings.pauseOnTalkBackSpeech)
 
         _state.value = LiveRecordingState(
@@ -401,6 +503,12 @@ class Mp3RecordingService : Service() {
             accumulatedElapsedMs += SystemClock.elapsedRealtime() - lastSegmentStartClockMs
         }
         isPaused = true
+        if (pausedByTalkBack) {
+            activeLookaheadBuffer?.clearAndBumpGeneration()
+            postResumeSkipChunks = 0
+        } else {
+            manualFlushRequested = true
+        }
         _state.update {
             it.copy(
                 status = RecorderStatus.PAUSED,
@@ -409,11 +517,17 @@ class Mp3RecordingService : Service() {
                 isPausedByTalkBack = pausedByTalkBack
             )
         }
-        updateNotification(paused = true, pausedByTalkBack = pausedByTalkBack)
+        serviceScope.launch {
+            updateNotification(paused = true, pausedByTalkBack = pausedByTalkBack)
+        }
     }
 
     private fun applyResumeTransition() {
         if (_state.value.status != RecorderStatus.PAUSED) return
+        if (_state.value.isPausedByTalkBack) {
+            activeLookaheadBuffer?.clearAndBumpGeneration()
+            postResumeSkipChunks = 1
+        }
         isPaused = false
         lastSegmentStartClockMs = SystemClock.elapsedRealtime()
         _state.update {
@@ -422,28 +536,63 @@ class Mp3RecordingService : Service() {
                 isPausedByTalkBack = false
             )
         }
-        updateNotification(paused = false, pausedByTalkBack = false)
+        serviceScope.launch {
+            updateNotification(paused = false, pausedByTalkBack = false)
+        }
+    }
+
+    private fun isAccessibilityFeedbackActive(): Boolean {
+        return runCatching {
+            val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                ?: return@runCatching false
+            if (!am.isEnabled) return@runCatching false
+            am.isTouchExplorationEnabled ||
+                am.getEnabledAccessibilityServiceList(
+                    AccessibilityServiceInfo.FEEDBACK_SPOKEN or AccessibilityServiceInfo.FEEDBACK_AUDIBLE
+                ).isNotEmpty()
+        }.getOrDefault(false)
+    }
+
+    private fun hasTalkBackPlayback(configs: List<AudioPlaybackConfiguration>): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || configs.isEmpty()) return false
+        val accessibilityActive = isAccessibilityFeedbackActive()
+        return configs.any { cfg ->
+            val attrs = cfg.audioAttributes
+            isTalkBackAudioPlayback(
+                usage = attrs.usage,
+                contentType = attrs.contentType,
+                accessibilityActive = accessibilityActive
+            )
+        }
+    }
+
+    private fun isTalkBackAudioCurrentlyPlaying(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        return runCatching {
+            hasTalkBackPlayback(audioManager.activePlaybackConfigurations)
+        }.getOrDefault(false)
     }
 
     private fun handleTalkBackPlaybackConfigs(configs: List<AudioPlaybackConfiguration>) {
         if (!isCapturing || !activeAudioSettings.pauseOnTalkBackSpeech) return
-        val talkBackSpeaking = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            configs.any { cfg ->
-                cfg.audioAttributes.usage == AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
-            }
-        } else {
-            false
-        }
+        val talkBackPlaying = hasTalkBackPlayback(configs)
 
-        if (talkBackSpeaking) {
+        if (talkBackPlaying) {
             talkBackResumeDebounceJob?.cancel()
+            talkBackResumeDebounceJob = null
             talkBackCoordinator.onTalkBackSpeakingStarted()
         } else if (talkBackCoordinator.isAutoPausedByTalkBack && !talkBackCoordinator.isManuallyPaused) {
-            talkBackResumeDebounceJob?.cancel()
-            talkBackResumeDebounceJob = serviceScope.launch {
-                delay(TALKBACK_RESUME_DEBOUNCE_MS)
-                if (isCapturing && activeAudioSettings.pauseOnTalkBackSpeech) {
-                    talkBackCoordinator.onTalkBackSpeakingStopped()
+            if (talkBackResumeDebounceJob?.isActive != true) {
+                talkBackResumeDebounceJob = serviceScope.launch {
+                    delay(TALKBACK_RESUME_DEBOUNCE_MS)
+                    if (isCapturing &&
+                        activeAudioSettings.pauseOnTalkBackSpeech &&
+                        !isTalkBackAudioCurrentlyPlaying()
+                    ) {
+                        talkBackCoordinator.onTalkBackSpeakingStopped()
+                    }
+                    talkBackResumeDebounceJob = null
                 }
             }
         }
@@ -454,13 +603,19 @@ class Mp3RecordingService : Service() {
         unregisterTalkBackPlaybackMonitor()
 
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val monitorThread = HandlerThread(
+            "TalkBackPlaybackMonitor",
+            Process.THREAD_PRIORITY_URGENT_AUDIO
+        ).apply { start() }
+        playbackMonitorThread = monitorThread
+
         val callback = object : AudioManager.AudioPlaybackCallback() {
             override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) {
                 handleTalkBackPlaybackConfigs(configs.orEmpty())
             }
         }
         audioPlaybackCallback = callback
-        audioManager.registerAudioPlaybackCallback(callback, Handler(Looper.getMainLooper()))
+        audioManager.registerAudioPlaybackCallback(callback, Handler(monitorThread.looper))
 
         runCatching {
             val activeNow = audioManager.activePlaybackConfigurations
@@ -468,16 +623,38 @@ class Mp3RecordingService : Service() {
                 handleTalkBackPlaybackConfigs(activeNow)
             }
         }
+
+        // Safety poll while auto-paused ensures fast resume even if a short SoundPool earcon completion drops callback
+        talkBackSafetyPollJob = serviceScope.launch {
+            while (isActive && isCapturing) {
+                if (talkBackCoordinator.isAutoPausedByTalkBack &&
+                    !talkBackCoordinator.isManuallyPaused &&
+                    activeAudioSettings.pauseOnTalkBackSpeech
+                ) {
+                    runCatching {
+                        handleTalkBackPlaybackConfigs(audioManager.activePlaybackConfigurations)
+                    }
+                }
+                delay(TALKBACK_SAFETY_POLL_MS)
+            }
+        }
     }
 
     private fun unregisterTalkBackPlaybackMonitor() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val callback = audioPlaybackCallback as? AudioManager.AudioPlaybackCallback ?: return
-        audioPlaybackCallback = null
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        runCatching {
-            audioManager.unregisterAudioPlaybackCallback(callback)
+        talkBackSafetyPollJob?.cancel()
+        talkBackSafetyPollJob = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val callback = audioPlaybackCallback as? AudioManager.AudioPlaybackCallback
+            audioPlaybackCallback = null
+            if (callback != null) {
+                val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                runCatching {
+                    audioManager?.unregisterAudioPlaybackCallback(callback)
+                }
+            }
         }
+        playbackMonitorThread?.quitSafely()
+        playbackMonitorThread = null
     }
 
     @SuppressLint("MissingPermission")
@@ -667,22 +844,79 @@ class Mp3RecordingService : Service() {
                 )
             }
 
-            encoder = Mp3Encoder(
+            val activeEncoder = Mp3Encoder(
                 sampleRateHz = sampleRate,
                 channels = outChannels,
                 bitrateKbps = config.bitrate.kbps,
                 quality = 4
             )
-            outputStream = target.openOutputStream()
+            encoder = activeEncoder
+            val activeOutputStream = target.openOutputStream()
+            outputStream = activeOutputStream
 
-            val framesPerChunk = 1152.coerceAtLeast(sampleRate / 25)
+            val framesPerChunk = (sampleRate / 50).coerceAtLeast(160) // ~20 ms chunks for crisp TalkBack gating
             val monoBuf1 = ShortArray(framesPerChunk)
             val monoBuf2 = ShortArray(framesPerChunk)
             val rawCaptureBuf = ShortArray(framesPerChunk * captureChannels.coerceAtLeast(1))
             val encodePcmBuf = ShortArray(framesPerChunk * outChannels)
             val mp3Buffer = ByteArray((7200 + encodePcmBuf.size * 1.25).toInt())
+            val lookaheadBuffer = PcmLookaheadBuffer(
+                maxBufferedChunks = if (initialAudioSettings.pauseOnTalkBackSpeech) {
+                    TALKBACK_LOOKAHEAD_CHUNKS
+                } else {
+                    0
+                }
+            )
+            activeLookaheadBuffer = lookaheadBuffer
+
+            fun commitChunkToMp3(chunk: ShortArray) {
+                if (chunk.isEmpty()) return
+                var sumSquares = 0.0
+                for (sample in chunk) {
+                    val s = sample.toDouble()
+                    sumSquares += s * s
+                }
+                val rms = sqrt(sumSquares / chunk.size)
+                val normalizedRms = (rms / 32768.0).toFloat().coerceIn(0f, 1f)
+                val db = if (normalizedRms > 0.0001f) {
+                    (20f * log10(normalizedRms)).coerceIn(-60f, 0f)
+                } else {
+                    -60f
+                }
+                val visualAmp = ((db + 52f) / 52f).coerceIn(0.03f, 1f)
+
+                val encodedCount = activeEncoder.encodePcm16(chunk, chunk.size, mp3Buffer)
+                if (encodedCount > 0) {
+                    activeOutputStream.write(mp3Buffer, 0, encodedCount)
+                    totalBytesWritten += encodedCount
+                }
+
+                if (amplitudeWindow.size >= 64) {
+                    amplitudeWindow.removeFirst()
+                }
+                amplitudeWindow.addLast(visualAmp)
+
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastUiUpdateMs >= 45L) {
+                    lastUiUpdateMs = now
+                    val snapshot = amplitudeWindow.toList()
+                    _state.update { prev ->
+                        prev.copy(
+                            encodedBytes = totalBytesWritten,
+                            currentLevelDb = db,
+                            amplitudes = snapshot
+                        )
+                    }
+                }
+            }
 
             while (isCapturing) {
+                if (manualFlushRequested) {
+                    manualFlushRequested = false
+                    lookaheadBuffer.drainAll().forEach { commitChunkToMp3(it) }
+                }
+
+                val captureGeneration = lookaheadBuffer.currentGeneration()
                 val encodeSampleCount: Int = if (isDualConcurrentCapture && primaryRecord != null && secondaryRecord != null) {
                     val r1 = primaryRecord.read(monoBuf1, 0, framesPerChunk)
                     val r2 = secondaryRecord.read(monoBuf2, 0, framesPerChunk)
@@ -691,6 +925,10 @@ class Mp3RecordingService : Service() {
                         continue
                     }
                     if (isPaused) continue
+                    if (postResumeSkipChunks > 0) {
+                        postResumeSkipChunks--
+                        continue
+                    }
 
                     val commonFrames = if (r2 > 0) minOf(r1, r2) else r1
                     if (outChannels == 2) {
@@ -722,6 +960,10 @@ class Mp3RecordingService : Service() {
                         continue
                     }
                     if (isPaused) continue
+                    if (postResumeSkipChunks > 0) {
+                        postResumeSkipChunks--
+                        continue
+                    }
 
                     if (captureChannels == outChannels) {
                         System.arraycopy(rawCaptureBuf, 0, encodePcmBuf, 0, readCount)
@@ -748,6 +990,15 @@ class Mp3RecordingService : Service() {
                 if (encodeSampleCount <= 0 || isPaused) continue
 
                 val currentSettings = activeAudioSettings
+                val targetLookahead = if (currentSettings.pauseOnTalkBackSpeech) {
+                    TALKBACK_LOOKAHEAD_CHUNKS
+                } else {
+                    0
+                }
+                lookaheadBuffer.setMaxBufferedChunks(targetLookahead).forEach { excessChunk ->
+                    if (!isPaused) commitChunkToMp3(excessChunk)
+                }
+
                 preProcessor.processPcm16InPlace(
                     samples = encodePcmBuf,
                     sampleCount = encodeSampleCount,
@@ -758,42 +1009,13 @@ class Mp3RecordingService : Service() {
                     noiseCancellingEnabled = currentSettings.noiseCancellingEnabled
                 )
 
-                var sumSquares = 0.0
-                for (i in 0 until encodeSampleCount) {
-                    val s = encodePcmBuf[i].toDouble()
-                    sumSquares += s * s
-                }
-                val rms = sqrt(sumSquares / encodeSampleCount)
-                val normalizedRms = (rms / 32768.0).toFloat().coerceIn(0f, 1f)
-                val db = if (normalizedRms > 0.0001f) {
-                    (20f * log10(normalizedRms)).coerceIn(-60f, 0f)
-                } else {
-                    -60f
-                }
-                val visualAmp = ((db + 52f) / 52f).coerceIn(0.03f, 1f)
-
-                val encodedCount = encoder.encodePcm16(encodePcmBuf, encodeSampleCount, mp3Buffer)
-                if (encodedCount > 0) {
-                    outputStream.write(mp3Buffer, 0, encodedCount)
-                    totalBytesWritten += encodedCount
-                }
-
-                if (amplitudeWindow.size >= 64) {
-                    amplitudeWindow.removeFirst()
-                }
-                amplitudeWindow.addLast(visualAmp)
-
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastUiUpdateMs >= 45L) {
-                    lastUiUpdateMs = now
-                    val snapshot = amplitudeWindow.toList()
-                    _state.update { prev ->
-                        prev.copy(
-                            encodedBytes = totalBytesWritten,
-                            currentLevelDb = db,
-                            amplitudes = snapshot
-                        )
-                    }
+                val readyChunk = lookaheadBuffer.pushOrEmit(
+                    pcmSamples = encodePcmBuf,
+                    sampleCount = encodeSampleCount,
+                    expectedGeneration = captureGeneration
+                )
+                if (readyChunk != null && !isPaused) {
+                    commitChunkToMp3(readyChunk)
                 }
             }
 
@@ -801,12 +1023,19 @@ class Mp3RecordingService : Service() {
             runCatching { secondaryRecord?.stop() }
 
             if (!discardOnFinish()) {
+                if (!talkBackCoordinator.isAutoPausedByTalkBack) {
+                    lookaheadBuffer.drainAll().forEach { commitChunkToMp3(it) }
+                } else {
+                    lookaheadBuffer.clearAndBumpGeneration()
+                }
                 val flushed = encoder.flush(mp3Buffer)
                 if (flushed > 0) {
                     outputStream.write(mp3Buffer, 0, flushed)
                     totalBytesWritten += flushed
                 }
                 outputStream.flush()
+            } else {
+                lookaheadBuffer.clearAndBumpGeneration()
             }
         } catch (e: Exception) {
             target.closeStream(outputStream)
@@ -814,6 +1043,7 @@ class Mp3RecordingService : Service() {
             runCatching { encoder?.close() }
             runCatching { preProcessor.release() }
             activePreProcessor = null
+            activeLookaheadBuffer = null
             runCatching { primaryRecord?.release() }
             runCatching { secondaryRecord?.release() }
             finishWithError(e.message ?: "MP3 encoding failed", target)
@@ -823,6 +1053,7 @@ class Mp3RecordingService : Service() {
             runCatching { encoder?.close() }
             runCatching { preProcessor.release() }
             activePreProcessor = null
+            activeLookaheadBuffer = null
             runCatching { primaryRecord?.release() }
             runCatching { secondaryRecord?.release() }
         }
@@ -996,7 +1227,9 @@ class Mp3RecordingService : Service() {
     companion object {
         private const val CHANNEL_ID = "mp3_recording_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val TALKBACK_RESUME_DEBOUNCE_MS = 450L
+        private const val TALKBACK_RESUME_DEBOUNCE_MS = 110L
+        private const val TALKBACK_SAFETY_POLL_MS = 60L
+        private const val TALKBACK_LOOKAHEAD_CHUNKS = 7 // 7 * 20ms = 140 ms zero-leak rollback buffer
 
         const val ACTION_PAUSE = "com.android.abdullah.voicerecorder.mp3.ACTION_PAUSE"
         const val ACTION_RESUME = "com.android.abdullah.voicerecorder.mp3.ACTION_RESUME"

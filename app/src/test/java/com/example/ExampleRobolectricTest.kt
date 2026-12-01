@@ -74,9 +74,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 1_0_8_1 with versionCode 12`() {
-        assertEquals(12, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.8.1", BuildConfig.VERSION_NAME)
+    fun `app version is 1_0_9 with versionCode 13`() {
+        assertEquals(13, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.9", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -179,12 +179,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("menu_check_updates").assertIsDisplayed()
         composeRule.onNodeWithTag("menu_settings").assertIsDisplayed().performClick()
 
-        composeRule.onNodeWithTag("settings_theme_option").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_quality_option").assertIsDisplayed()
-        composeRule.onNodeWithTag("settings_github_option").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_theme_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_quality_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_github_option").performScrollTo().assertIsDisplayed()
 
         // Quality Settings opens the existing bitrate/sample-rate/channel bottom sheet
-        composeRule.onNodeWithTag("settings_quality_option").performClick()
+        composeRule.onNodeWithTag("settings_quality_option").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("bitrate_192").assertIsDisplayed()
     }
@@ -526,14 +526,14 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
 
         val newRelease = GitHubReleaseInfo(
-            tagName = "v1.0.9-build.99",
-            releaseName = "Voice Recorder v1.0.9",
-            versionName = "1.0.9",
-            versionCode = 12L,
+            tagName = "v1.0.10-build.99",
+            releaseName = "Voice Recorder v1.0.10",
+            versionName = "1.0.10",
+            versionCode = 14L,
             releaseNotes = "Instant update available verification",
-            publishedAt = "2026-11-26T06:00:00Z",
-            apkAssetName = "voice-recorder-v1.0.9-release.apk",
-            apkDownloadUrl = "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v1.0.9-build.99/voice-recorder-v1.0.9-release.apk",
+            publishedAt = "2026-12-01T06:00:00Z",
+            apkAssetName = "voice-recorder-v1.0.10-release.apk",
+            apkDownloadUrl = "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v1.0.10-build.99/voice-recorder-v1.0.10-release.apk",
             apkSizeBytes = 20_000_000L,
             apkSha256 = "b".repeat(64)
         )
@@ -547,7 +547,7 @@ class ExampleRobolectricTest {
 
         // After dismissing, in-app Update Available banner stays visible inside main screen
         composeRule.onNodeWithTag("in_app_update_banner").assertIsDisplayed()
-        composeRule.onNodeWithText("Update available • Version 1.0.9").assertIsDisplayed()
+        composeRule.onNodeWithText("Update available • Version 1.0.10").assertIsDisplayed()
         composeRule.onNodeWithTag("in_app_update_banner_button").assertIsDisplayed()
     }
 
@@ -889,6 +889,56 @@ class ExampleRobolectricTest {
     }
 
     @Test
+    fun `redesigned settings screen renders all six sections with expected items`() {
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                SettingsScreen(
+                    appTheme = AppThemeMode.DARK,
+                    qualityConfig = RecordingQualityConfig(),
+                    audioSettings = RecordingAudioSettings(),
+                    hasMultipleBuiltInMics = true,
+                    isRecordingActive = false,
+                    storageLocation = StorageLocation.INTERNAL,
+                    hasSdCard = false,
+                    onThemeSelected = {},
+                    onOpenQualitySettings = {},
+                    onOpenGitHubSource = {},
+                    onSwitchToSdCard = {},
+                    onSwitchToInternalStorage = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_section_appearance").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Appearance").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_theme_option").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_section_recording").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Recording").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_quality_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_storage_option").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_section_audio_preferences").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Audio Preferences").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_noise_reduction_row").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_noise_cancelling_row").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_section_talkback").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Record with TalkBack Speech").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_talkback_pause_row").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_section_mode").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Mode Settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_mic_mode_option").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_section_other").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Other Options").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_github_option").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun `talkback detector catches both accessibility speech and sound feedback earcons`() {
         // Direct accessibility usage always detected
         assertTrue(
@@ -898,11 +948,25 @@ class ExampleRobolectricTest {
                 accessibilityActive = false
             )
         )
-        // TalkBack SoundPool earcons (USAGE_ASSISTANCE_SONIFICATION) detected when accessibility is active
+        // TalkBack SoundPool earcons (USAGE_ASSISTANCE_SONIFICATION & USAGE_MEDIA + CONTENT_TYPE_SONIFICATION) detected when accessibility is active
         assertTrue(
             isTalkBackAudioPlayback(
                 usage = AudioAttributes.USAGE_ASSISTANCE_SONIFICATION,
                 contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                accessibilityActive = true
+            )
+        )
+        assertTrue(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_MEDIA,
+                contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                accessibilityActive = true
+            )
+        )
+        assertTrue(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_ASSISTANT,
+                contentType = AudioAttributes.CONTENT_TYPE_SPEECH,
                 accessibilityActive = true
             )
         )
@@ -914,7 +978,14 @@ class ExampleRobolectricTest {
                 accessibilityActive = false
             )
         )
-        // Media playback is unrelated to TalkBack
+        assertFalse(
+            isTalkBackAudioPlayback(
+                usage = AudioAttributes.USAGE_MEDIA,
+                contentType = AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                accessibilityActive = false
+            )
+        )
+        // Media music playback is unrelated to TalkBack even when accessibility is active
         assertFalse(
             isTalkBackAudioPlayback(
                 usage = AudioAttributes.USAGE_MEDIA,
@@ -926,26 +997,23 @@ class ExampleRobolectricTest {
 
     @Test
     fun `pcm lookahead buffer retroactively discards talkback earcon chunks before mp3 encode`() {
-        val buffer = PcmLookaheadBuffer(maxBufferedChunks = 3)
+        val buffer = PcmLookaheadBuffer(maxBufferedChunks = 15)
         val gen0 = buffer.currentGeneration()
 
-        val c1 = shortArrayOf(10, 20)
-        val c2 = shortArrayOf(30, 40)
-        val c3 = shortArrayOf(50, 60)
+        val cleanChunks = (1..15).map { idx -> shortArrayOf(idx.toShort(), (idx * 2).toShort()) }
+        cleanChunks.forEach { chunk ->
+            assertNull(buffer.pushOrEmit(chunk, chunk.size, gen0))
+        }
+
+        // 16th chunk pushes oldest clean chunk #1 out to encoder
         val earcon = shortArrayOf(9000, -9000)
-
-        assertNull(buffer.pushOrEmit(c1, c1.size, gen0))
-        assertNull(buffer.pushOrEmit(c2, c2.size, gen0))
-        assertNull(buffer.pushOrEmit(c3, c3.size, gen0))
-
-        // 4th chunk pushes oldest clean chunk c1 out to encoder
         val emitted = buffer.pushOrEmit(earcon, earcon.size, gen0)
         assertNotNull(emitted)
-        assertEquals(10.toShort(), emitted!![0])
+        assertEquals(1.toShort(), emitted!![0])
 
-        // TalkBack earcon fires -> clears buffered c2, c3, earcon and bumps generation
+        // TalkBack earcon fires -> clears all 15 buffered chunks (300 ms lookahead) and bumps generation
         val dropped = buffer.clearAndBumpGeneration()
-        assertEquals(3, dropped)
+        assertEquals(15, dropped)
 
         // Any in-flight chunk read under old gen0 is rejected even after clear
         assertNull(buffer.pushOrEmit(earcon, earcon.size, gen0))

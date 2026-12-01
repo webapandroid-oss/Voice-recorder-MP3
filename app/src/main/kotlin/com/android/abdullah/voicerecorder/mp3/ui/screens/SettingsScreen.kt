@@ -2,21 +2,27 @@ package com.android.abdullah.voicerecorder.mp3.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,7 +36,6 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HearingDisabled
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.NoiseAware
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -68,6 +73,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,7 +121,8 @@ fun SettingsScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.settings_screen_title),
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
                     )
                 },
                 navigationIcon = {
@@ -147,215 +155,47 @@ fun SettingsScreen(
                     .widthIn(max = 600.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                // Card 1: General & Quality
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                // 1. Appearance Section
+                SettingsSection(
+                    title = stringResource(R.string.settings_section_appearance),
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    headerTag = "settings_section_appearance"
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // 1. Theme Option
-                        SettingsRowItem(
-                            icon = Icons.Outlined.Palette,
-                            iconTint = MaterialTheme.colorScheme.secondary,
-                            iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_theme_title),
-                            subtitle = stringResource(
-                                if (appTheme == AppThemeMode.LIGHT) R.string.theme_light else R.string.theme_dark
-                            ),
-                            trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            onClick = { showThemeDialog = true },
-                            modifier = Modifier.testTag("settings_theme_option")
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        // 2. Quality Settings
-                        SettingsRowItem(
-                            icon = Icons.Outlined.Tune,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_quality_title),
-                            subtitle = "${qualityConfig.bitrate.label} · ${qualityConfig.sampleRate.label} · ${qualityConfig.channelMode.label}",
-                            trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            onClick = onOpenQualitySettings,
-                            modifier = Modifier.testTag("settings_quality_option")
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        // 3. View Source Code on GitHub
-                        SettingsRowItem(
-                            icon = Icons.Outlined.Code,
-                            iconTint = MaterialTheme.colorScheme.tertiary,
-                            iconContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_github_title),
-                            subtitle = stringResource(R.string.settings_github_subtitle),
-                            trailingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
-                            onClick = onOpenGitHubSource,
-                            modifier = Modifier.testTag("settings_github_option")
-                        )
-                    }
+                    SettingsRowItem(
+                        icon = Icons.Outlined.Palette,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_theme_title),
+                        subtitle = stringResource(
+                            if (appTheme == AppThemeMode.LIGHT) R.string.theme_light else R.string.theme_dark
+                        ),
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        onClick = { showThemeDialog = true },
+                        modifier = Modifier.testTag("settings_theme_option")
+                    )
                 }
 
-                // Card 2: Microphone Mode, Noise Processing & TalkBack Accessibility
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                // 2. Recording Section
+                SettingsSection(
+                    title = stringResource(R.string.settings_section_recording),
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    headerTag = "settings_section_recording"
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (hasMultipleBuiltInMics) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                SettingsRowItem(
-                                    icon = Icons.Outlined.Mic,
-                                    iconTint = MaterialTheme.colorScheme.primary,
-                                    iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                    title = stringResource(R.string.settings_mic_mode_title),
-                                    subtitle = stringResource(
-                                        if (audioSettings.micMode == RecordingMicMode.INTERVIEW) {
-                                            R.string.mic_mode_interview
-                                        } else {
-                                            R.string.mic_mode_standard
-                                        }
-                                    ),
-                                    trailingIcon = Icons.Filled.ArrowDropDown,
-                                    onClick = { micModeMenuExpanded = true },
-                                    modifier = Modifier.testTag("settings_mic_mode_option")
-                                )
-                                DropdownMenu(
-                                    expanded = micModeMenuExpanded,
-                                    onDismissRequest = { micModeMenuExpanded = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    modifier = Modifier.testTag("settings_mic_mode_dropdown")
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = stringResource(R.string.mic_mode_standard),
-                                                fontWeight = if (audioSettings.micMode == RecordingMicMode.STANDARD) {
-                                                    FontWeight.SemiBold
-                                                } else {
-                                                    FontWeight.Normal
-                                                }
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            RadioButton(
-                                                selected = audioSettings.micMode == RecordingMicMode.STANDARD,
-                                                onClick = null
-                                            )
-                                        },
-                                        enabled = !isRecordingActive,
-                                        onClick = {
-                                            micModeMenuExpanded = false
-                                            onMicModeSelected(RecordingMicMode.STANDARD)
-                                        },
-                                        modifier = Modifier.testTag("mic_mode_option_standard")
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = stringResource(R.string.mic_mode_interview),
-                                                fontWeight = if (audioSettings.micMode == RecordingMicMode.INTERVIEW) {
-                                                    FontWeight.SemiBold
-                                                } else {
-                                                    FontWeight.Normal
-                                                }
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            RadioButton(
-                                                selected = audioSettings.micMode == RecordingMicMode.INTERVIEW,
-                                                onClick = null
-                                            )
-                                        },
-                                        enabled = !isRecordingActive,
-                                        onClick = {
-                                            micModeMenuExpanded = false
-                                            onMicModeSelected(RecordingMicMode.INTERVIEW)
-                                        },
-                                        modifier = Modifier.testTag("mic_mode_option_interview")
-                                    )
-                                }
-                            }
+                    SettingsRowItem(
+                        icon = Icons.Outlined.Tune,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_quality_title),
+                        subtitle = "${qualityConfig.bitrate.label} · ${qualityConfig.sampleRate.label} · ${qualityConfig.channelMode.label}",
+                        trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        onClick = onOpenQualitySettings,
+                        modifier = Modifier.testTag("settings_quality_option")
+                    )
 
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                        }
+                    SettingsSectionDivider()
 
-                        SettingsSwitchRowItem(
-                            icon = Icons.Outlined.GraphicEq,
-                            iconTint = MaterialTheme.colorScheme.secondary,
-                            iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_noise_reduction_title),
-                            subtitle = stringResource(R.string.settings_noise_reduction_subtitle),
-                            checked = audioSettings.noiseReductionEnabled,
-                            onCheckedChange = onNoiseReductionChanged,
-                            rowModifier = Modifier.testTag("settings_noise_reduction_row"),
-                            switchTag = "settings_noise_reduction_switch"
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        SettingsSwitchRowItem(
-                            icon = Icons.Outlined.HearingDisabled,
-                            iconTint = MaterialTheme.colorScheme.primary,
-                            iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_noise_cancelling_title),
-                            subtitle = stringResource(R.string.settings_noise_cancelling_subtitle),
-                            checked = audioSettings.noiseCancellingEnabled,
-                            onCheckedChange = onNoiseCancellingChanged,
-                            rowModifier = Modifier.testTag("settings_noise_cancelling_row"),
-                            switchTag = "settings_noise_cancelling_switch"
-                        )
-
-                        HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-
-                        SettingsSwitchRowItem(
-                            icon = Icons.Outlined.RecordVoiceOver,
-                            iconTint = MaterialTheme.colorScheme.tertiary,
-                            iconContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
-                            title = stringResource(R.string.settings_talkback_pause_title),
-                            subtitle = stringResource(R.string.settings_talkback_pause_subtitle),
-                            checked = audioSettings.pauseOnTalkBackSpeech,
-                            onCheckedChange = onPauseOnTalkBackSpeechChanged,
-                            rowModifier = Modifier.testTag("settings_talkback_pause_row"),
-                            switchTag = "settings_talkback_pause_switch"
-                        )
-                    }
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
                     val isSdCard = hasSdCard && storageLocation == StorageLocation.SD_CARD
                     SettingsRowItem(
                         icon = if (isSdCard) Icons.Outlined.SdCard else Icons.Outlined.PhoneAndroid,
@@ -374,6 +214,161 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("settings_storage_option")
                     )
                 }
+
+                // 3. Audio Preferences Section
+                SettingsSection(
+                    title = stringResource(R.string.settings_section_audio_preferences),
+                    accentColor = MaterialTheme.colorScheme.secondary,
+                    headerTag = "settings_section_audio_preferences"
+                ) {
+                    SettingsSwitchRowItem(
+                        icon = Icons.Outlined.GraphicEq,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_noise_reduction_title),
+                        subtitle = stringResource(R.string.settings_noise_reduction_subtitle),
+                        checked = audioSettings.noiseReductionEnabled,
+                        onCheckedChange = onNoiseReductionChanged,
+                        rowModifier = Modifier.testTag("settings_noise_reduction_row"),
+                        switchTag = "settings_noise_reduction_switch"
+                    )
+
+                    SettingsSectionDivider()
+
+                    SettingsSwitchRowItem(
+                        icon = Icons.Outlined.HearingDisabled,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_noise_cancelling_title),
+                        subtitle = stringResource(R.string.settings_noise_cancelling_subtitle),
+                        checked = audioSettings.noiseCancellingEnabled,
+                        onCheckedChange = onNoiseCancellingChanged,
+                        rowModifier = Modifier.testTag("settings_noise_cancelling_row"),
+                        switchTag = "settings_noise_cancelling_switch"
+                    )
+                }
+
+                // 4. Record with TalkBack Speech Section
+                SettingsSection(
+                    title = stringResource(R.string.settings_section_talkback),
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    headerTag = "settings_section_talkback"
+                ) {
+                    SettingsSwitchRowItem(
+                        icon = Icons.Outlined.RecordVoiceOver,
+                        iconTint = MaterialTheme.colorScheme.tertiary,
+                        iconContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_talkback_pause_title),
+                        subtitle = stringResource(R.string.settings_talkback_pause_subtitle),
+                        checked = audioSettings.pauseOnTalkBackSpeech,
+                        onCheckedChange = onPauseOnTalkBackSpeechChanged,
+                        rowModifier = Modifier.testTag("settings_talkback_pause_row"),
+                        switchTag = "settings_talkback_pause_switch"
+                    )
+                }
+
+                // 5. Mode Settings Section (shown on multi-microphone devices)
+                if (hasMultipleBuiltInMics) {
+                    SettingsSection(
+                        title = stringResource(R.string.settings_section_mode),
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        headerTag = "settings_section_mode"
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            SettingsRowItem(
+                                icon = Icons.Outlined.Mic,
+                                iconTint = MaterialTheme.colorScheme.primary,
+                                iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                title = stringResource(R.string.settings_mic_mode_title),
+                                subtitle = stringResource(
+                                    if (audioSettings.micMode == RecordingMicMode.INTERVIEW) {
+                                        R.string.mic_mode_interview
+                                    } else {
+                                        R.string.mic_mode_standard
+                                    }
+                                ),
+                                trailingIcon = Icons.Filled.ArrowDropDown,
+                                onClick = { micModeMenuExpanded = true },
+                                modifier = Modifier.testTag("settings_mic_mode_option")
+                            )
+                            DropdownMenu(
+                                expanded = micModeMenuExpanded,
+                                onDismissRequest = { micModeMenuExpanded = false },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                modifier = Modifier.testTag("settings_mic_mode_dropdown")
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.mic_mode_standard),
+                                            fontWeight = if (audioSettings.micMode == RecordingMicMode.STANDARD) {
+                                                FontWeight.SemiBold
+                                            } else {
+                                                FontWeight.Normal
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        RadioButton(
+                                            selected = audioSettings.micMode == RecordingMicMode.STANDARD,
+                                            onClick = null
+                                        )
+                                    },
+                                    enabled = !isRecordingActive,
+                                    onClick = {
+                                        micModeMenuExpanded = false
+                                        onMicModeSelected(RecordingMicMode.STANDARD)
+                                    },
+                                    modifier = Modifier.testTag("mic_mode_option_standard")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.mic_mode_interview),
+                                            fontWeight = if (audioSettings.micMode == RecordingMicMode.INTERVIEW) {
+                                                FontWeight.SemiBold
+                                            } else {
+                                                FontWeight.Normal
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        RadioButton(
+                                            selected = audioSettings.micMode == RecordingMicMode.INTERVIEW,
+                                            onClick = null
+                                        )
+                                    },
+                                    enabled = !isRecordingActive,
+                                    onClick = {
+                                        micModeMenuExpanded = false
+                                        onMicModeSelected(RecordingMicMode.INTERVIEW)
+                                    },
+                                    modifier = Modifier.testTag("mic_mode_option_interview")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 6. Other Options Section
+                SettingsSection(
+                    title = stringResource(R.string.settings_section_other),
+                    accentColor = MaterialTheme.colorScheme.tertiary,
+                    headerTag = "settings_section_other"
+                ) {
+                    SettingsRowItem(
+                        icon = Icons.Outlined.Code,
+                        iconTint = MaterialTheme.colorScheme.tertiary,
+                        iconContainerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_github_title),
+                        subtitle = stringResource(R.string.settings_github_subtitle),
+                        trailingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
+                        onClick = onOpenGitHubSource,
+                        modifier = Modifier.testTag("settings_github_option")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -426,6 +421,95 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsSection(
+    title: String,
+    accentColor: Color,
+    headerTag: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val sectionShape = RoundedCornerShape(20.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 4.dp)
+                .semantics { heading() }
+                .testTag(headerTag),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 4.dp, height = 16.dp)
+                    .clip(CircleShape)
+                    .background(accentColor)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(sectionShape),
+            shape = sectionShape,
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+            )
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    )
+}
+
+@Composable
+private fun SettingsIconBadge(
+    icon: ImageVector,
+    iconTint: Color,
+    iconContainerColor: Color
+) {
+    Surface(
+        color = iconContainerColor,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, iconTint.copy(alpha = 0.22f)),
+        modifier = Modifier.size(42.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun SettingsRowItem(
     icon: ImageVector,
     iconTint: Color,
@@ -447,20 +531,11 @@ private fun SettingsRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Surface(
-            color = iconContainerColor,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.size(42.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
+        SettingsIconBadge(
+            icon = icon,
+            iconTint = iconTint,
+            iconContainerColor = iconContainerColor
+        )
 
         Column(
             modifier = Modifier.weight(1f),
@@ -518,20 +593,11 @@ private fun SettingsSwitchRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Surface(
-            color = iconContainerColor,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.size(42.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-        }
+        SettingsIconBadge(
+            icon = icon,
+            iconTint = iconTint,
+            iconContainerColor = iconContainerColor
+        )
 
         Column(
             modifier = Modifier.weight(1f),

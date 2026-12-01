@@ -192,11 +192,22 @@ internal fun isTalkBackAudioPlayback(
 ): Boolean {
     if (usage == AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY) return true
     if (!accessibilityActive) return false
-    if (usage == AudioAttributes.USAGE_ASSISTANCE_SONIFICATION) return true
+    if (usage == AudioAttributes.USAGE_ASSISTANCE_SONIFICATION ||
+        usage == AudioAttributes.USAGE_ASSISTANT
+    ) {
+        return true
+    }
     if (contentType == AudioAttributes.CONTENT_TYPE_SONIFICATION &&
-        (usage == AudioAttributes.USAGE_UNKNOWN ||
+        (usage == AudioAttributes.USAGE_MEDIA ||
+            usage == AudioAttributes.USAGE_UNKNOWN ||
             usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE ||
             usage == AudioAttributes.USAGE_NOTIFICATION_EVENT)
+    ) {
+        return true
+    }
+    if (contentType == AudioAttributes.CONTENT_TYPE_SPEECH &&
+        (usage == AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE ||
+            usage == AudioAttributes.USAGE_UNKNOWN)
     ) {
         return true
     }
@@ -309,8 +320,24 @@ class Mp3RecordingService : Service() {
     @Volatile
     private var manualFlushRequested = false
 
+    @Volatile
+    private var stoppedWhilePaused = false
+
+    @Volatile
+    private var cachedAccessibilityFeedbackActive = false
+
+    @Volatile
+    private var lastAccessibilityCheckMs = 0L
+
+    private val talkBackStateLock = Any()
+
+    @Volatile
+    private var lastTalkBackAudioSeenMs = 0L
+
     private var recordingJob: Job? = null
     private var timerJob: Job? = null
+
+    @Volatile
     private var talkBackResumeDebounceJob: Job? = null
     private var talkBackSafetyPollJob: Job? = null
     private var currentTarget: DirectRecordingTarget? = null
@@ -383,8 +410,13 @@ class Mp3RecordingService : Service() {
         shouldDiscard = false
         postResumeSkipChunks = 0
         manualFlushRequested = false
-        talkBackResumeDebounceJob?.cancel()
-        talkBackResumeDebounceJob = null
+        stoppedWhilePaused = false
+        lastTalkBackAudioSeenMs = 0L
+        lastAccessibilityCheckMs = 0L
+        synchronized(talkBackStateLock) {
+            talkBackResumeDebounceJob?.cancel()
+            talkBackResumeDebounceJob = null
+        }
         talkBackSafetyPollJob?.cancel()
         talkBackSafetyPollJob = null
         talkBackCoordinator.startSession(pauseOnTalkBack = audioSettings.pauseOnTalkBackSpeech)
@@ -466,12 +498,23 @@ class Mp3RecordingService : Service() {
         if (currentStatus != RecorderStatus.RECORDING && currentStatus != RecorderStatus.PAUSED) return
 
         shouldDiscard = false
+        val wasPaused = isPaused || talkBackCoordinator.isAutoPausedByTalkBack || talkBackCoordinator.isManuallyPaused
+        stoppedWhilePaused = wasPaused
         if (currentStatus == RecorderStatus.RECORDING && !isPaused) {
             accumulatedElapsedMs += SystemClock.elapsedRealtime() - lastSegmentStartClockMs
         }
+        // Keep isPaused = true when stopping while paused so no trailing TalkBack chunk slips in
+        if (wasPaused) {
+            isPaused = true
+            activeLookaheadBuffer?.clearAndBumpGeneration()
+        }
         isCapturing = false
-        isPaused = false
-        talkBackResumeDebounceJob?.cancel()
+        synchronized(talkBackStateLock) {
+            talkBackResumeDebounceJob?.cancel()
+            talkBackResumeDebounceJob = null
+        }
+        talkBackSafetyPollJob?.cancel()
+        talkBackSafetyPollJob = null
         talkBackCoordinator.endSession()
         timerJob?.cancel()
         _state.update {
@@ -488,9 +531,16 @@ class Mp3RecordingService : Service() {
         if (currentStatus != RecorderStatus.RECORDING && currentStatus != RecorderStatus.PAUSED) return
 
         shouldDiscard = true
+        stoppedWhilePaused = true
+        isPaused = true
+        activeLookaheadBuffer?.clearAndBumpGeneration()
         isCapturing = false
-        isPaused = false
-        talkBackResumeDebounceJob?.cancel()
+        synchronized(talkBackStateLock) {
+            talkBackResumeDebounceJob?.cancel()
+            talkBackResumeDebounceJob = null
+        }
+        talkBackSafetyPollJob?.cancel()
+        talkBackSafetyPollJob = null
         talkBackCoordinator.endSession()
         timerJob?.cancel()
         _state.update { it.copy(status = RecorderStatus.FINALIZING, isPausedByTalkBack = false) }
@@ -526,7 +576,7 @@ class Mp3RecordingService : Service() {
         if (_state.value.status != RecorderStatus.PAUSED) return
         if (_state.value.isPausedByTalkBack) {
             activeLookaheadBuffer?.clearAndBumpGeneration()
-            postResumeSkipChunks = 1
+            postResumeSkipChunks = POST_RESUME_SKIP_CHUNKS
         }
         isPaused = false
         lastSegmentStartClockMs = SystemClock.elapsedRealtime()
@@ -542,7 +592,11 @@ class Mp3RecordingService : Service() {
     }
 
     private fun isAccessibilityFeedbackActive(): Boolean {
-        return runCatching {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastAccessibilityCheckMs < 400L) {
+            return cachedAccessibilityFeedbackActive
+        }
+        val active = runCatching {
             val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
                 ?: return@runCatching false
             if (!am.isEnabled) return@runCatching false
@@ -551,6 +605,9 @@ class Mp3RecordingService : Service() {
                     AccessibilityServiceInfo.FEEDBACK_SPOKEN or AccessibilityServiceInfo.FEEDBACK_AUDIBLE
                 ).isNotEmpty()
         }.getOrDefault(false)
+        cachedAccessibilityFeedbackActive = active
+        lastAccessibilityCheckMs = now
+        return active
     }
 
     private fun hasTalkBackPlayback(configs: List<AudioPlaybackConfiguration>): Boolean {
@@ -579,20 +636,37 @@ class Mp3RecordingService : Service() {
         val talkBackPlaying = hasTalkBackPlayback(configs)
 
         if (talkBackPlaying) {
-            talkBackResumeDebounceJob?.cancel()
-            talkBackResumeDebounceJob = null
+            synchronized(talkBackStateLock) {
+                lastTalkBackAudioSeenMs = SystemClock.elapsedRealtime()
+                talkBackResumeDebounceJob?.cancel()
+                talkBackResumeDebounceJob = null
+            }
             talkBackCoordinator.onTalkBackSpeakingStarted()
         } else if (talkBackCoordinator.isAutoPausedByTalkBack && !talkBackCoordinator.isManuallyPaused) {
-            if (talkBackResumeDebounceJob?.isActive != true) {
-                talkBackResumeDebounceJob = serviceScope.launch {
-                    delay(TALKBACK_RESUME_DEBOUNCE_MS)
-                    if (isCapturing &&
-                        activeAudioSettings.pauseOnTalkBackSpeech &&
-                        !isTalkBackAudioCurrentlyPlaying()
-                    ) {
-                        talkBackCoordinator.onTalkBackSpeakingStopped()
+            synchronized(talkBackStateLock) {
+                if (talkBackResumeDebounceJob?.isActive != true) {
+                    talkBackResumeDebounceJob = serviceScope.launch {
+                        while (isActive && isCapturing && activeAudioSettings.pauseOnTalkBackSpeech) {
+                            val elapsedSinceLastAudio =
+                                SystemClock.elapsedRealtime() - lastTalkBackAudioSeenMs
+                            val remainingMs = TALKBACK_RESUME_DEBOUNCE_MS - elapsedSinceLastAudio
+                            if (remainingMs > 0L) {
+                                delay(remainingMs)
+                            } else {
+                                break
+                            }
+                        }
+                        val canResume = isCapturing &&
+                            activeAudioSettings.pauseOnTalkBackSpeech &&
+                            !isTalkBackAudioCurrentlyPlaying() &&
+                            (SystemClock.elapsedRealtime() - lastTalkBackAudioSeenMs >= TALKBACK_RESUME_DEBOUNCE_MS)
+                        if (canResume) {
+                            talkBackCoordinator.onTalkBackSpeakingStopped()
+                        }
+                        synchronized(talkBackStateLock) {
+                            talkBackResumeDebounceJob = null
+                        }
                     }
-                    talkBackResumeDebounceJob = null
                 }
             }
         }
@@ -624,13 +698,10 @@ class Mp3RecordingService : Service() {
             }
         }
 
-        // Safety poll while auto-paused ensures fast resume even if a short SoundPool earcon completion drops callback
-        talkBackSafetyPollJob = serviceScope.launch {
+        // Continuous 25 ms active-playback poll catches ultra-short SoundPool earcons and ensures reliable resume
+        talkBackSafetyPollJob = serviceScope.launch(Dispatchers.Default) {
             while (isActive && isCapturing) {
-                if (talkBackCoordinator.isAutoPausedByTalkBack &&
-                    !talkBackCoordinator.isManuallyPaused &&
-                    activeAudioSettings.pauseOnTalkBackSpeech
-                ) {
+                if (activeAudioSettings.pauseOnTalkBackSpeech) {
                     runCatching {
                         handleTalkBackPlaybackConfigs(audioManager.activePlaybackConfigurations)
                     }
@@ -1023,7 +1094,10 @@ class Mp3RecordingService : Service() {
             runCatching { secondaryRecord?.stop() }
 
             if (!discardOnFinish()) {
-                if (!talkBackCoordinator.isAutoPausedByTalkBack) {
+                val safeToDrainLookahead = !stoppedWhilePaused &&
+                    !talkBackCoordinator.isAutoPausedByTalkBack &&
+                    !(activeAudioSettings.pauseOnTalkBackSpeech && isTalkBackAudioCurrentlyPlaying())
+                if (safeToDrainLookahead) {
                     lookaheadBuffer.drainAll().forEach { commitChunkToMp3(it) }
                 } else {
                     lookaheadBuffer.clearAndBumpGeneration()
@@ -1227,9 +1301,10 @@ class Mp3RecordingService : Service() {
     companion object {
         private const val CHANNEL_ID = "mp3_recording_channel"
         private const val NOTIFICATION_ID = 1001
-        private const val TALKBACK_RESUME_DEBOUNCE_MS = 110L
-        private const val TALKBACK_SAFETY_POLL_MS = 60L
-        private const val TALKBACK_LOOKAHEAD_CHUNKS = 7 // 7 * 20ms = 140 ms zero-leak rollback buffer
+        private const val TALKBACK_RESUME_DEBOUNCE_MS = 260L
+        private const val TALKBACK_SAFETY_POLL_MS = 25L
+        private const val TALKBACK_LOOKAHEAD_CHUNKS = 15 // 15 * 20ms = 300 ms zero-leak rollback buffer
+        private const val POST_RESUME_SKIP_CHUNKS = 3 // 3 * 20ms = 60 ms post-resume HAL tail guard
 
         const val ACTION_PAUSE = "com.android.abdullah.voicerecorder.mp3.ACTION_PAUSE"
         const val ACTION_RESUME = "com.android.abdullah.voicerecorder.mp3.ACTION_RESUME"

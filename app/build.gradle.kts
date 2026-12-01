@@ -16,8 +16,8 @@ android {
     applicationId = "com.android.abdullah.voicerecorder.mp3"
     minSdk = 24
     targetSdk = 36
-    versionCode = 12
-    versionName = "1.0.8.1"
+    versionCode = 13
+    versionName = "1.0.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

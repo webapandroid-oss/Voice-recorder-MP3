@@ -2,6 +2,14 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [1.0.9] - 2026-12-01 (Version Code 13)
+
+### Changed
+- **Redesigned Settings Screen:** Reorganized Settings into clear, accessible Material Design 3 sections with TalkBack-navigable headings: **Appearance** (**Theme**), **Recording** (**Quality Settings**, **Storage Location**), **Audio Preferences** (**Noise Reduction**, **Noise Cancelling**), **Record with TalkBack Speech** (**Speak TalkBack sound while recording**), **Mode Settings** (**Mode** dropdown on multi-mic devices), and **Other Options** (**View Source Code on GitHub**).
+
+### Improved
+- **Zero-Leak TalkBack Speech & Sound Feedback Shield:** Expanded TalkBack audio classification to catch `SoundPool` earcons and TTS streams across additional `AudioAttributes` usages, upgraded pre-encode rollback lookahead to 300 ms with continuous 25 ms urgent-audio safety polling, synchronized resume debouncing (260 ms) to bridge TTS phrase gaps and speaker tails, and prevented trailing TalkBack leakage when stopping a paused recording.
+
 ## [1.0.8.1] - 2026-11-30 (Version Code 12)
 
 ### Improved

@@ -150,11 +150,11 @@ class GitHubUpdateRepository(private val context: Context) {
         return try {
             val pkgInfo = getPackageInfoCompat(context.packageName, 0)
             InstalledVersionInfo(
-                versionName = pkgInfo?.versionName ?: "1.0.9",
-                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 13L
+                versionName = pkgInfo?.versionName ?: "2.0",
+                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 14L
             )
         } catch (_: Exception) {
-            InstalledVersionInfo(versionName = "1.0.9", versionCode = 13L)
+            InstalledVersionInfo(versionName = "2.0", versionCode = 14L)
         }
     }
 

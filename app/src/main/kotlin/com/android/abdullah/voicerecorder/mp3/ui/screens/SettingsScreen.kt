@@ -434,8 +434,9 @@ private fun SettingsSection(
     ) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .padding(horizontal = 4.dp)
-                .semantics { heading() }
+                .semantics(mergeDescendants = true) { heading() }
                 .testTag(headerTag),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -452,7 +453,8 @@ private fun SettingsSection(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
             )
         }
 

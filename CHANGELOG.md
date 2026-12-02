@@ -2,6 +2,12 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [2.0] - 2026-12-01 (Version Code 14)
+
+### Changed
+- **Accessible Recording Transport Labels:** Simplified primary transport button names and removed verbose `contentDescription` overrides so buttons cleanly announce and display **Record**, **Pause**, **Resume**, and **Save** instead of `"Start MP3 recording"`, `"Pause recording"`, `"Resume recording"`, or `"Save MP3"`.
+- **TalkBack Heading Semantics Across Settings Sections:** Applied merged heading semantics (`semantics(mergeDescendants = true) { heading() }`) directly onto every Settings section header (**Appearance**, **Recording**, **Audio Preferences**, **Record with TalkBack Speech**, **Mode Settings**, **Other Options**) and Quality Settings subsections for seamless TalkBack heading navigation.
+
 ## [1.0.9] - 2026-12-01 (Version Code 13)
 
 ### Changed

@@ -1269,7 +1269,7 @@ class Mp3RecordingService : Service() {
             )
             .addAction(
                 0,
-                "Save MP3",
+                getString(R.string.label_save),
                 stopActionIntent
             )
             .build()

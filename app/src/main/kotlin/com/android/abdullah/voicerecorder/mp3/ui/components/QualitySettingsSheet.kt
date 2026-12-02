@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.abdullah.voicerecorder.mp3.R
@@ -65,7 +67,8 @@ fun QualitySettingsSheet(
             ) {
                 Text(
                     text = stringResource(R.string.action_settings),
-                    style = MaterialTheme.typography.titleLarge
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = String.format(Locale.US, "~%.2f MB/min", config.estimatedMbPerMinute),
@@ -79,7 +82,8 @@ fun QualitySettingsSheet(
                 Text(
                     text = "Bitrate",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Mp3Bitrate.entries.chunked(2).forEach { rowItems ->
@@ -123,7 +127,8 @@ fun QualitySettingsSheet(
                 Text(
                     text = "Sample Rate",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Mp3SampleRate.entries.chunked(3).forEach { rowItems ->
@@ -167,7 +172,8 @@ fun QualitySettingsSheet(
                 Text(
                     text = "Channels",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),

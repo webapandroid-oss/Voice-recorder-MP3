@@ -656,7 +656,7 @@ private fun TransportControlsDeck(
 private fun IdleRecordHeroButton(
     onStart: () -> Unit
 ) {
-    val startDesc = stringResource(R.string.action_record)
+    val startLabel = stringResource(R.string.action_record)
     Surface(
         onClick = onStart,
         shape = CircleShape,
@@ -668,7 +668,6 @@ private fun IdleRecordHeroButton(
             .widthIn(min = 232.dp, max = 320.dp)
             .height(68.dp)
             .semantics {
-                contentDescription = startDesc
                 role = Role.Button
             }
             .testTag("primary_record_button")
@@ -697,7 +696,7 @@ private fun IdleRecordHeroButton(
             }
             Spacer(modifier = Modifier.width(12.dp))
             Text(
-                text = startDesc,
+                text = startLabel,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -732,14 +731,8 @@ private fun ActiveRecordingTransportDock(
         1f
     }
 
-    val primaryDesc = when (status) {
-        RecorderStatus.IDLE -> stringResource(R.string.action_record)
-        RecorderStatus.RECORDING -> stringResource(R.string.action_pause)
-        RecorderStatus.PAUSED -> stringResource(R.string.action_resume)
-        RecorderStatus.FINALIZING -> stringResource(R.string.status_encoding)
-    }
-    val discardDesc = stringResource(R.string.action_discard)
-    val saveDesc = stringResource(R.string.action_stop_save)
+    val finalizingDesc = stringResource(R.string.status_encoding)
+    val discardLabel = stringResource(R.string.action_discard)
 
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -770,7 +763,6 @@ private fun ActiveRecordingTransportDock(
                     .weight(1f)
                     .height(64.dp)
                     .semantics {
-                        contentDescription = discardDesc
                         role = Role.Button
                     }
                     .testTag("discard_recording_button")
@@ -792,7 +784,7 @@ private fun ActiveRecordingTransportDock(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = discardDesc,
+                        text = discardLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -850,7 +842,9 @@ private fun ActiveRecordingTransportDock(
                     modifier = Modifier
                         .size(78.dp)
                         .semantics {
-                            contentDescription = primaryDesc
+                            if (isBusyFinalizing) {
+                                contentDescription = finalizingDesc
+                            }
                             role = Role.Button
                         }
                         .testTag("primary_record_button")
@@ -898,7 +892,7 @@ private fun ActiveRecordingTransportDock(
                 }
             }
 
-            // Right: High-contrast Save MP3 button
+            // Right: High-contrast Save button
             Surface(
                 onClick = onStopAndSave,
                 enabled = !isBusyFinalizing,
@@ -918,7 +912,6 @@ private fun ActiveRecordingTransportDock(
                     .weight(1f)
                     .height(64.dp)
                     .semantics {
-                        contentDescription = saveDesc
                         role = Role.Button
                     }
                     .testTag("stop_save_button")

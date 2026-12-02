@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -74,9 +78,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 1_0_9 with versionCode 13`() {
-        assertEquals(13, BuildConfig.VERSION_CODE)
-        assertEquals("1.0.9", BuildConfig.VERSION_NAME)
+    fun `app version is 2_0 with versionCode 14`() {
+        assertEquals(14, BuildConfig.VERSION_CODE)
+        assertEquals("2.0", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -143,7 +147,8 @@ class ExampleRobolectricTest {
             }
         }
         composeRule.onNodeWithTag("primary_record_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Start MP3 recording").assertIsDisplayed()
+        composeRule.onNodeWithText("Record").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Start MP3 recording").assertDoesNotExist()
 
         state.value = LiveRecordingState(
             status = RecorderStatus.RECORDING,
@@ -157,6 +162,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Pause").assertIsDisplayed()
         composeRule.onNodeWithText("Save").assertIsDisplayed()
         composeRule.onNodeWithText("Discard").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Pause recording").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Save MP3").assertDoesNotExist()
         composeRule.onNodeWithTag("quality_pill_button").assertDoesNotExist()
         composeRule.onNodeWithText("libffmpeg.so", substring = true).assertDoesNotExist()
 
@@ -164,6 +171,8 @@ class ExampleRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Resume").assertIsDisplayed()
         composeRule.onNodeWithText("Save").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Resume recording").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Save MP3").assertDoesNotExist()
     }
 
     @Test
@@ -911,30 +920,32 @@ class ExampleRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("settings_section_appearance").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Appearance").assertIsDisplayed()
+        val isHeading = SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)
+
+        composeRule.onNodeWithTag("settings_section_appearance").performScrollTo().assertIsDisplayed().assert(isHeading)
+        composeRule.onNodeWithText("Appearance").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_theme_option").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_section_recording").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Recording").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_section_recording").performScrollTo().assertIsDisplayed().assert(isHeading)
+        composeRule.onNodeWithText("Recording").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_quality_option").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_storage_option").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_section_audio_preferences").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Audio Preferences").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_section_audio_preferences").performScrollTo().assertIsDisplayed().assert(isHeading)
+        composeRule.onNodeWithText("Audio Preferences").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_noise_reduction_row").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_noise_cancelling_row").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_section_talkback").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Record with TalkBack Speech").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_section_talkback").performScrollTo().assertIsDisplayed().assert(isHeading)
+        composeRule.onNodeWithText("Record with TalkBack Speech").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_talkback_pause_row").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_section_mode").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Mode Settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_section_mode").performScrollTo().assertIsDisplayed().assert(isHeading)
+        composeRule.onNodeWithText("Mode Settings").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_mic_mode_option").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_section_other").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Other Options").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_section_other").performScrollTo().assertIsDisplayed().assert(isHeading)
+        composeRule.onNodeWithText("Other Options").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_github_option").performScrollTo().assertIsDisplayed()
     }
 

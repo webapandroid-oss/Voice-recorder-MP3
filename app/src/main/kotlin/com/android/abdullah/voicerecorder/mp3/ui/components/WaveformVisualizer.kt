@@ -29,10 +29,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.ui.theme.AmberMeter
 import com.android.abdullah.voicerecorder.mp3.ui.theme.CoralRecord
 import com.android.abdullah.voicerecorder.mp3.ui.theme.CoralSoft
 import com.android.abdullah.voicerecorder.mp3.ui.theme.EmeraldClean
+import androidx.compose.ui.platform.testTag
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -42,7 +44,8 @@ fun StudioWaveformCard(
     currentLevelDb: Float,
     status: RecorderStatus,
     modifier: Modifier = Modifier,
-    waveformHeight: Dp = 144.dp
+    waveformHeight: Dp = 144.dp,
+    audioFormat: RecordingAudioFormat = RecordingAudioFormat.M4A
 ) {
     val idlePhase = if (status == RecorderStatus.IDLE) {
         val infiniteTransition = rememberInfiniteTransition(label = "idleWave")
@@ -165,7 +168,7 @@ fun StudioWaveformCard(
                 val levelText = when (status) {
                     RecorderStatus.RECORDING -> "${currentLevelDb.roundToInt()} dB"
                     RecorderStatus.PAUSED -> "PAUSED"
-                    RecorderStatus.FINALIZING -> "MP3"
+                    RecorderStatus.FINALIZING -> audioFormat.label
                     RecorderStatus.IDLE -> "READY"
                 }
                 Text(
@@ -175,7 +178,8 @@ fun StudioWaveformCard(
                         RecorderStatus.RECORDING -> MaterialTheme.colorScheme.onSurfaceVariant
                         RecorderStatus.PAUSED -> AmberMeter
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    },
+                    modifier = Modifier.testTag("waveform_status_label")
                 )
             }
         }

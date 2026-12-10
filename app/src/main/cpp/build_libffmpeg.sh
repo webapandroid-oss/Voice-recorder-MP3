@@ -159,7 +159,7 @@ build_abi() {
     local FFMPEG_EXTRA_CFG="$7"
 
     echo "========================================"
-    echo "Building MP3-only libffmpeg.so for $ABI"
+    echo "Building Audio FFmpeg (MP3 + M4A/AAC) libffmpeg.so for $ABI"
     echo "========================================"
 
     local PREFIX="$WORK_DIR/install/$ABI"
@@ -216,7 +216,7 @@ build_abi() {
     fi
     popd >/dev/null
 
-    # 2. Build minimal MP3-only FFmpeg static libraries
+    # 2. Build optimized Audio-only FFmpeg 6.1.2 static libraries (MP3 via LAME + M4A/AAC)
     pushd "$FFMPEG_BUILD" >/dev/null
     if ! "$FFMPEG_SRC/configure" \
         --prefix="$PREFIX" \
@@ -250,11 +250,11 @@ build_abi() {
         --disable-hwaccels \
         --disable-everything \
         --enable-libmp3lame \
-        --enable-encoder=libmp3lame \
-        --enable-decoder=mp3,mp3float,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8 \
-        --enable-muxer=mp3 \
-        --enable-demuxer=mp3,wav,pcm_s16le \
-        --enable-parser=mpegaudio \
+        --enable-encoder=libmp3lame,aac \
+        --enable-decoder=mp3,mp3float,aac,aac_fixed,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8 \
+        --enable-muxer=mp3,mp4,ipod,adts \
+        --enable-demuxer=mp3,aac,mov,wav,pcm_s16le \
+        --enable-parser=mpegaudio,aac \
         --enable-protocol=file,pipe \
         --extra-cflags="-O2 -fPIC $COMPAT_CFLAGS -I$PREFIX/include $EXTRA_CFLAGS" \
         --extra-ldflags="-L$PREFIX/lib" \

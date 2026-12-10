@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HearingDisabled
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Palette
@@ -212,6 +213,21 @@ fun SettingsScreen(
                             null
                         },
                         modifier = Modifier.testTag("settings_storage_option")
+                    )
+
+                    SettingsSectionDivider()
+
+                    SettingsRowItem(
+                        icon = Icons.Outlined.LibraryMusic,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        title = stringResource(R.string.settings_recording_format_title),
+                        subtitle = stringResource(
+                            if (isSdCard) R.string.recording_format_sd_mp3 else R.string.recording_format_internal_m4a
+                        ),
+                        trailingIcon = null,
+                        onClick = null,
+                        modifier = Modifier.testTag("settings_recording_format_option")
                     )
                 }
 

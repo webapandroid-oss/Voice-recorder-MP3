@@ -1,13 +1,18 @@
 package com.android.abdullah.voicerecorder.mp3
 
+import com.android.abdullah.voicerecorder.mp3.audio.DualMicInterviewMixer
 import com.android.abdullah.voicerecorder.mp3.audio.FfmpegMp3Native
 import com.android.abdullah.voicerecorder.mp3.audio.Mp3Encoder
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Bitrate
 import com.android.abdullah.voicerecorder.mp3.model.Mp3ChannelMode
 import com.android.abdullah.voicerecorder.mp3.model.Mp3SampleRate
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
+import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
+import com.android.abdullah.voicerecorder.mp3.ui.components.formatMarkdownAsPlainText
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -33,6 +38,85 @@ class Mp3EncoderTest {
             channelMode = Mp3ChannelMode.MONO
         )
         assertTrue(cfg.estimatedMbPerMinute > 1.3 && cfg.estimatedMbPerMinute < 1.5)
+    }
+
+    @Test
+    fun `storage location automatically picks m4a for internal and mp3 for sd card`() {
+        assertEquals(RecordingAudioFormat.M4A, RecordingAudioFormat.forStorageLocation(StorageLocation.INTERNAL))
+        assertEquals(RecordingAudioFormat.MP3, RecordingAudioFormat.forStorageLocation(StorageLocation.SD_CARD))
+        assertEquals("m4a", RecordingAudioFormat.M4A.extension)
+        assertEquals("audio/mp4", RecordingAudioFormat.M4A.mimeType)
+        assertEquals("mp3", RecordingAudioFormat.MP3.extension)
+        assertEquals("audio/mpeg", RecordingAudioFormat.MP3.mimeType)
+        assertEquals("My_Take", RecordingAudioFormat.stripAudioExtension("My_Take.m4a"))
+        assertEquals("My_Take", RecordingAudioFormat.stripAudioExtension("My_Take.MP3"))
+        assertTrue(RecordingAudioFormat.isSupportedAudioFileName("note.m4a"))
+        assertTrue(RecordingAudioFormat.isSupportedAudioFileName("note.MP3"))
+    }
+
+    @Test
+    fun `plain text release notes formatter removes hashes rules and markdown tokens`() {
+        val raw = """
+            ## Voice Recorder v2.0.1
+            ---
+            * Improved **Interview Mode** with `DualMic`
+            * Internal Storage -> .m4a, SD Card -> .mp3
+
+            | Mode | Format |
+            | --- | --- |
+            | Internal | M4A |
+            | SD Card | MP3 |
+        """.trimIndent()
+
+        val formatted = formatMarkdownAsPlainText(raw)
+        assertFalse(formatted.contains("##"))
+        assertFalse(formatted.contains("---"))
+        assertFalse(formatted.contains("**"))
+        assertFalse(formatted.contains("`"))
+        assertFalse(formatted.contains("|"))
+        assertTrue(formatted.contains("Voice Recorder v2.0.1"))
+        assertTrue(formatted.contains("- Improved Interview Mode with DualMic"))
+        assertTrue(formatted.contains("Internal, M4A"))
+        assertTrue(formatted.contains("SD Card, MP3"))
+    }
+
+    @Test
+    fun `dual mic interview mixer levels quiet speaker and detects silent secondary mic`() {
+        val mixer = DualMicInterviewMixer()
+        val frames = 882 // 20 ms at 44.1 kHz
+        val loudPrimary = ShortArray(frames) { i ->
+            (8000.0 * sin(2.0 * Math.PI * 600.0 * i / 44100.0)).toInt().toShort()
+        }
+        val quietSecondary = ShortArray(frames) { i ->
+            (3000.0 * sin(2.0 * Math.PI * 1000.0 * i / 44100.0)).toInt().toShort()
+        }
+        val monoOut = ShortArray(frames)
+        repeat(15) {
+            val count = mixer.mixDualMic(
+                primaryPcm = loudPrimary.copyOf(),
+                primarySamples = frames,
+                secondaryPcm = quietSecondary.copyOf(),
+                secondarySamples = frames,
+                outPcm = monoOut,
+                outChannels = 1
+            )
+            assertEquals(frames, count)
+        }
+        assertFalse(mixer.secondaryStreamSilent)
+
+        // Feed 30 silent secondary chunks -> HAL silence flag activates cleanly
+        val silent = ShortArray(frames)
+        repeat(30) {
+            mixer.mixDualMic(
+                primaryPcm = loudPrimary.copyOf(),
+                primarySamples = frames,
+                secondaryPcm = silent,
+                secondarySamples = frames,
+                outPcm = monoOut,
+                outChannels = 1
+            )
+        }
+        assertTrue(mixer.secondaryStreamSilent)
     }
 
     @Test
@@ -68,3 +152,4 @@ class Mp3EncoderTest {
         assertTrue("Expected non-empty MP3 output, got $totalBytes", totalBytes > 100)
     }
 }
+

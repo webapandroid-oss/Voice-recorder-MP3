@@ -150,11 +150,11 @@ class GitHubUpdateRepository(private val context: Context) {
         return try {
             val pkgInfo = getPackageInfoCompat(context.packageName, 0)
             InstalledVersionInfo(
-                versionName = pkgInfo?.versionName ?: "2.0",
-                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 14L
+                versionName = pkgInfo?.versionName ?: "2.0.1",
+                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 15L
             )
         } catch (_: Exception) {
-            InstalledVersionInfo(versionName = "2.0", versionCode = 14L)
+            InstalledVersionInfo(versionName = "2.0.1", versionCode = 15L)
         }
     }
 
@@ -1263,7 +1263,7 @@ class GitHubUpdateRepository(private val context: Context) {
                 rawHtml
                     .replace(Regex("(?i)<br\\s*/?>"), "\n")
                     .replace(Regex("(?i)</(p|div|li|h[1-6]|tr)>"), "\n")
-                    .replace(Regex("(?i)<li[^>]*>"), "• ")
+                    .replace(Regex("(?i)<li[^>]*>"), "- ")
                     .replace(Regex("<[^>]+>"), "")
             }
             return plain

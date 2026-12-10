@@ -7,7 +7,7 @@
     <string name="status_ready">READY</string>
     <string name="status_recording">RECORDING</string>
     <string name="status_paused">PAUSED</string>
-    <string name="status_encoding">FINALIZING MP3</string>
+    <string name="status_encoding">FINALIZING AUDIO</string>
     <string name="action_record">Record</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
@@ -30,10 +30,10 @@
     <string name="empty_library_title">No recordings</string>
     <string name="empty_library_subtitle" />
     <string name="search_placeholder">Search</string>
-    <string name="notification_channel_name">MP3 Recording</string>
-    <string name="notification_channel_desc">Shows ongoing MP3 voice recording status</string>
-    <string name="notification_recording_title">Recording MP3 Audio</string>
-    <string name="notification_paused_title">MP3 Recording Paused</string>
+    <string name="notification_channel_name">Audio Recording</string>
+    <string name="notification_channel_desc">Shows ongoing voice recording status</string>
+    <string name="notification_recording_title">Recording Audio</string>
+    <string name="notification_paused_title">Recording Paused</string>
     <string name="github_repo" translatable="false">webapandroid-oss/Voice-recorder-MP3</string>
     <string name="action_check_updates">Check for Updates</string>
     <string name="update_screen_title">App Update</string>
@@ -89,6 +89,9 @@
     <string name="settings_storage_title">Storage Location</string>
     <string name="storage_internal_label">Internal Storage</string>
     <string name="storage_sd_card_label">SD Card</string>
+    <string name="settings_recording_format_title">Recording Format</string>
+    <string name="recording_format_internal_m4a">M4A (AAC) — Automatic on Internal Storage</string>
+    <string name="recording_format_sd_mp3">MP3 (LAME) — Automatic on SD Card</string>
     <string name="action_back">Back</string>
     <string name="settings_mic_mode_title">Mode</string>
     <string name="mic_mode_standard">Standard (Single Microphone)</string>

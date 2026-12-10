@@ -24,7 +24,11 @@ object FfmpegMp3Native {
 
     fun capabilityInfo(): String {
         if (!isLoaded) return "Native libffmpeg.so unavailable: ${loadError?.message}"
-        return nativeGetCapabilityInfo()
+        return try {
+            nativeGetCapabilityInfo()
+        } catch (t: UnsatisfiedLinkError) {
+            "Native symbol missing: ${t.message}"
+        }
     }
 
     fun convertFileToMp3(
@@ -50,6 +54,50 @@ object FfmpegMp3Native {
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException("FFmpeg MP3 conversion failed (code=$code)"))
+        }
+    }
+
+    fun convertFileToAudio(
+        inputPath: String,
+        outputPath: String,
+        formatExtension: String = "mp3",
+        bitrateKbps: Int = 192,
+        targetSampleRate: Int = 44100,
+        targetChannels: Int = 1
+    ): Result<Unit> {
+        if (!isLoaded) {
+            return Result.failure(
+                IllegalStateException("libffmpeg.so could not be loaded", loadError)
+            )
+        }
+        val code = try {
+            nativeConvertToAudio(
+                inputPath = inputPath,
+                outputPath = outputPath,
+                format = formatExtension,
+                bitrateKbps = bitrateKbps,
+                targetSampleRate = targetSampleRate,
+                targetChannels = targetChannels
+            )
+        } catch (_: UnsatisfiedLinkError) {
+            if (formatExtension.equals("mp3", ignoreCase = true)) {
+                nativeConvertToMp3(
+                    inputPath = inputPath,
+                    outputPath = outputPath,
+                    bitrateKbps = bitrateKbps,
+                    targetSampleRate = targetSampleRate,
+                    targetChannels = targetChannels
+                )
+            } else {
+                return Result.failure(
+                    IllegalStateException("M4A FFmpeg JNI symbol unavailable in prebuilt binary")
+                )
+            }
+        }
+        return if (code == 0) {
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException("FFmpeg $formatExtension conversion failed (code=$code)"))
         }
     }
 
@@ -83,4 +131,14 @@ object FfmpegMp3Native {
         targetSampleRate: Int,
         targetChannels: Int
     ): Int
+
+    external fun nativeConvertToAudio(
+        inputPath: String,
+        outputPath: String,
+        format: String,
+        bitrateKbps: Int,
+        targetSampleRate: Int,
+        targetChannels: Int
+    ): Int
 }
+

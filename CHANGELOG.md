@@ -2,6 +2,16 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [2.0.1] - 2026-12-10 (Version Code 15)
+
+### Improved
+- **Concurrent Dual-Microphone Interview Mode:** Upgraded Interview Mode to capture both built-in microphones in parallel on dedicated urgent-audio reader threads with smart front/back mic pairing, DC-offset removal, automatic inter-mic gain leveling, and automatic HAL silence fallback.
+- **Plain-Text Update Release Notes:** Simplified the Update screen changelog viewer to display release notes in clean single-text formatting using natural newlines, commas, and dashes without Markdown hash symbols or divider lines.
+- **FFmpeg 6.1.2 Engine & Build Optimization:** Updated the FFmpeg 6.1.2 native build configuration with AAC/M4A encoding and muxing alongside optimized LAME MP3 support.
+
+### Added
+- **Storage-Aware Auto Audio Format Selection:** Automatically records directly in `.m4a` (AAC-LC) when saving to Internal Storage for richer mobile playback, and automatically switches to `.mp3` when saving to an SD Card for reliable playback on Bluetooth speakers and external hardware players.
+
 ## [2.0] - 2026-12-01 (Version Code 14)
 
 ### Changed

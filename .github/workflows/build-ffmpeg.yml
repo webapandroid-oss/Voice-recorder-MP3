@@ -1,4 +1,4 @@
-name: Build MP3-Only FFmpeg (libffmpeg.so)
+name: Build Audio FFmpeg (libffmpeg.so)
 
 on:
   workflow_dispatch:

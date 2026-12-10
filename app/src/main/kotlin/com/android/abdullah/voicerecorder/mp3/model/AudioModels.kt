@@ -82,6 +82,45 @@ enum class StorageLocation {
     SD_CARD
 }
 
+enum class RecordingAudioFormat(
+    val extension: String,
+    val mimeType: String,
+    val label: String
+) {
+    M4A(extension = "m4a", mimeType = "audio/mp4", label = "M4A"),
+    MP3(extension = "mp3", mimeType = "audio/mpeg", label = "MP3");
+
+    companion object {
+        fun forStorageLocation(storageLocation: StorageLocation): RecordingAudioFormat =
+            when (storageLocation) {
+                StorageLocation.INTERNAL -> M4A
+                StorageLocation.SD_CARD -> MP3
+            }
+
+        fun isSupportedAudioFileName(fileName: String): Boolean =
+            fileName.endsWith(".mp3", ignoreCase = true) ||
+                fileName.endsWith(".m4a", ignoreCase = true)
+
+        fun fromFileName(fileName: String): RecordingAudioFormat =
+            if (fileName.endsWith(".m4a", ignoreCase = true) ||
+                fileName.endsWith(".mp4", ignoreCase = true)
+            ) {
+                M4A
+            } else {
+                MP3
+            }
+
+        fun stripAudioExtension(fileName: String): String {
+            val lower = fileName.lowercase()
+            return when {
+                lower.endsWith(".mp3") || lower.endsWith(".m4a") || lower.endsWith(".mp4") ->
+                    fileName.dropLast(4)
+                else -> fileName
+            }
+        }
+    }
+}
+
 enum class AppThemeMode(val label: String) {
     LIGHT("Light Theme"),
     DARK("Dark Theme")
@@ -98,7 +137,11 @@ data class Mp3Recording(
     val bitrateKbps: Int? = null,
     val contentUri: String? = null,
     val storageLocation: StorageLocation = StorageLocation.INTERNAL
-)
+) {
+    val audioFormat: RecordingAudioFormat
+        get() = RecordingAudioFormat.fromFileName(fileName)
+}
+
 
 data class PlaybackState(
     val activeRecordingId: String? = null,

@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.android.abdullah.voicerecorder.mp3.audio.FfmpegMp3Native
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Recording
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
@@ -43,13 +44,17 @@ data class SavedRecordingResult(
     val fileName: String,
     val contentUri: String?,
     val filePath: String,
-    val storageLocation: StorageLocation
+    val storageLocation: StorageLocation,
+    val audioFormat: RecordingAudioFormat = RecordingAudioFormat.fromFileName(fileName)
 )
 
 sealed interface DirectRecordingTarget {
     val fileName: String
     val storageLocation: StorageLocation
+    val audioFormat: RecordingAudioFormat
+    val directFilePath: String?
     fun openOutputStream(): BufferedOutputStream
+    fun openSeekableFileDescriptor(): ParcelFileDescriptor?
     fun closeStream(stream: BufferedOutputStream?)
     fun finalizeSuccess(durationMs: Long, totalBytes: Long): SavedRecordingResult?
     fun discardAndDelete()
@@ -62,17 +67,26 @@ private class MediaStoreDirectTarget(
     private val uri: Uri,
     override val fileName: String,
     override val storageLocation: StorageLocation,
+    override val audioFormat: RecordingAudioFormat,
     private val displayPathHint: String
 ) : DirectRecordingTarget {
     private var pfd: ParcelFileDescriptor? = null
 
+    override val directFilePath: String? = null
+
     override fun openOutputStream(): BufferedOutputStream {
-        val resolver = context.contentResolver
-        val descriptor = resolver.openFileDescriptor(uri, "w")
-            ?: resolver.openFileDescriptor(uri, "rw")
+        val descriptor = openSeekableFileDescriptor()
             ?: throw IllegalStateException("Unable to open output descriptor for $fileName")
-        pfd = descriptor
         return BufferedOutputStream(FileOutputStream(descriptor.fileDescriptor), OUTPUT_BUFFER_BYTES)
+    }
+
+    override fun openSeekableFileDescriptor(): ParcelFileDescriptor? {
+        pfd?.let { return it }
+        val resolver = context.contentResolver
+        val descriptor = resolver.openFileDescriptor(uri, "rw")
+            ?: resolver.openFileDescriptor(uri, "w")
+        pfd = descriptor
+        return descriptor
     }
 
     override fun closeStream(stream: BufferedOutputStream?) {
@@ -110,7 +124,8 @@ private class MediaStoreDirectTarget(
             fileName = fileName,
             contentUri = uri.toString(),
             filePath = displayPathHint,
-            storageLocation = storageLocation
+            storageLocation = storageLocation,
+            audioFormat = audioFormat
         )
     }
 
@@ -124,14 +139,22 @@ private class MediaStoreDirectTarget(
 private class FileDirectTarget(
     private val context: Context,
     private val file: File,
-    override val storageLocation: StorageLocation
+    override val storageLocation: StorageLocation,
+    override val audioFormat: RecordingAudioFormat
 ) : DirectRecordingTarget {
     override val fileName: String get() = file.name
+    override val directFilePath: String
+        get() {
+            file.parentFile?.let { if (!it.exists()) it.mkdirs() }
+            return file.absolutePath
+        }
 
     override fun openOutputStream(): BufferedOutputStream {
         file.parentFile?.let { if (!it.exists()) it.mkdirs() }
         return BufferedOutputStream(FileOutputStream(file), OUTPUT_BUFFER_BYTES)
     }
+
+    override fun openSeekableFileDescriptor(): ParcelFileDescriptor? = null
 
     override fun closeStream(stream: BufferedOutputStream?) {
         try {
@@ -150,7 +173,7 @@ private class FileDirectTarget(
             MediaScannerConnection.scanFile(
                 context,
                 arrayOf(file.absolutePath),
-                arrayOf("audio/mpeg"),
+                arrayOf(audioFormat.mimeType),
                 null
             )
         }
@@ -158,7 +181,8 @@ private class FileDirectTarget(
             fileName = file.name,
             contentUri = null,
             filePath = file.absolutePath,
-            storageLocation = storageLocation
+            storageLocation = storageLocation,
+            audioFormat = audioFormat
         )
     }
 
@@ -171,9 +195,12 @@ private class SafDirectTarget(
     private val context: Context,
     private val docUri: Uri,
     override val fileName: String,
-    override val storageLocation: StorageLocation
+    override val storageLocation: StorageLocation,
+    override val audioFormat: RecordingAudioFormat
 ) : DirectRecordingTarget {
     private var pfd: ParcelFileDescriptor? = null
+
+    override val directFilePath: String? = null
 
     override fun openOutputStream(): BufferedOutputStream {
         val resolver = context.contentResolver
@@ -183,6 +210,8 @@ private class SafDirectTarget(
         pfd = descriptor
         return BufferedOutputStream(FileOutputStream(descriptor.fileDescriptor), OUTPUT_BUFFER_BYTES)
     }
+
+    override fun openSeekableFileDescriptor(): ParcelFileDescriptor? = null
 
     override fun closeStream(stream: BufferedOutputStream?) {
         try {
@@ -205,7 +234,8 @@ private class SafDirectTarget(
             fileName = fileName,
             contentUri = docUri.toString(),
             filePath = docUri.toString(),
-            storageLocation = storageLocation
+            storageLocation = storageLocation,
+            audioFormat = audioFormat
         )
     }
 
@@ -365,25 +395,40 @@ class RecordingsRepository(private val context: Context) {
         }
     }
 
-    fun createNewMp3File(customTitle: String? = null, timestampDate: Date = Date()): File {
+    fun createNewAudioFile(
+        customTitle: String? = null,
+        audioFormat: RecordingAudioFormat = RecordingAudioFormat.MP3,
+        timestampDate: Date = Date()
+    ): File {
         val dir = getPublicInternalMusicDir()
         val baseName = buildBaseRecordingName(customTitle, timestampDate)
-        var candidate = File(dir, "$baseName.mp3")
+        val ext = audioFormat.extension
+        var candidate = File(dir, "$baseName.$ext")
         var suffix = 1
         while (candidate.exists()) {
-            candidate = File(dir, "${baseName}_$suffix.mp3")
+            candidate = File(dir, "${baseName}_$suffix.$ext")
             suffix++
         }
         return candidate
+    }
+
+    fun createNewMp3File(customTitle: String? = null, timestampDate: Date = Date()): File {
+        return createNewAudioFile(
+            customTitle = customTitle,
+            audioFormat = RecordingAudioFormat.MP3,
+            timestampDate = timestampDate
+        )
     }
 
     fun createDirectRecordingTarget(
         customTitle: String? = null,
         storageLocation: StorageLocation,
         sdCardTreeUri: String?,
-        timestampDate: Date = Date()
+        timestampDate: Date = Date(),
+        formatOverride: RecordingAudioFormat? = null
     ): Result<DirectRecordingTarget> {
         val baseName = buildBaseRecordingName(customTitle, timestampDate)
+        val audioFormat = formatOverride ?: RecordingAudioFormat.forStorageLocation(storageLocation)
 
         if (storageLocation == StorageLocation.SD_CARD) {
             val sdCard = detectMountedSdCard()
@@ -396,6 +441,7 @@ class RecordingsRepository(private val context: Context) {
                     baseName = baseName,
                     volumeName = sdCard.mediaStoreVolumeName,
                     storageLocation = StorageLocation.SD_CARD,
+                    audioFormat = audioFormat,
                     displayRoot = sdCard.directoryPath ?: sdCard.displayName
                 )
                 if (mediaStoreTarget.isSuccess) {
@@ -408,7 +454,8 @@ class RecordingsRepository(private val context: Context) {
                 return createSafTarget(
                     treeUri = treeUri,
                     baseName = baseName,
-                    storageLocation = StorageLocation.SD_CARD
+                    storageLocation = StorageLocation.SD_CARD,
+                    audioFormat = audioFormat
                 )
             }
 
@@ -423,16 +470,22 @@ class RecordingsRepository(private val context: Context) {
                 baseName = baseName,
                 volumeName = MediaStore.VOLUME_EXTERNAL_PRIMARY,
                 storageLocation = StorageLocation.INTERNAL,
+                audioFormat = audioFormat,
                 displayRoot = Environment.getExternalStorageDirectory().absolutePath
             )
         }
 
         return runCatching {
-            val file = createNewMp3File(customTitle = customTitle, timestampDate = timestampDate)
+            val file = createNewAudioFile(
+                customTitle = customTitle,
+                audioFormat = audioFormat,
+                timestampDate = timestampDate
+            )
             FileDirectTarget(
                 context = context,
                 file = file,
-                storageLocation = StorageLocation.INTERNAL
+                storageLocation = StorageLocation.INTERNAL,
+                audioFormat = audioFormat
             )
         }
     }
@@ -441,6 +494,7 @@ class RecordingsRepository(private val context: Context) {
         baseName: String,
         volumeName: String,
         storageLocation: StorageLocation,
+        audioFormat: RecordingAudioFormat,
         displayRoot: String
     ): Result<DirectRecordingTarget> = runCatching {
         val resolver = context.contentResolver
@@ -451,16 +505,17 @@ class RecordingsRepository(private val context: Context) {
         }
 
         val existingNames = queryMediaStoreNamesInVoiceRecorder(volumeName)
-        var candidateName = "$baseName.mp3"
+        val ext = audioFormat.extension
+        var candidateName = "$baseName.$ext"
         var suffix = 1
         while (existingNames.contains(candidateName.lowercase(Locale.US))) {
-            candidateName = "${baseName}_$suffix.mp3"
+            candidateName = "${baseName}_$suffix.$ext"
             suffix++
         }
 
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, candidateName)
-            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+            put(MediaStore.Audio.Media.MIME_TYPE, audioFormat.mimeType)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.Audio.Media.RELATIVE_PATH, RELATIVE_MUSIC_VOICE_RECORDER)
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
@@ -476,6 +531,7 @@ class RecordingsRepository(private val context: Context) {
             uri = itemUri,
             fileName = candidateName,
             storageLocation = storageLocation,
+            audioFormat = audioFormat,
             displayPathHint = displayPath
         )
     }
@@ -511,29 +567,32 @@ class RecordingsRepository(private val context: Context) {
     private fun createSafTarget(
         treeUri: Uri,
         baseName: String,
-        storageLocation: StorageLocation
+        storageLocation: StorageLocation,
+        audioFormat: RecordingAudioFormat
     ): Result<DirectRecordingTarget> = runCatching {
         val folderUri = ensureSafVoiceRecorderFolder(treeUri)
             ?: throw IllegalStateException("Unable to access Music/Voice Recorder folder on SD card")
         val existingNames = listSafChildNames(treeUri, DocumentsContract.getDocumentId(folderUri))
-        var candidateName = "$baseName.mp3"
+        val ext = audioFormat.extension
+        var candidateName = "$baseName.$ext"
         var suffix = 1
         while (existingNames.contains(candidateName.lowercase(Locale.US))) {
-            candidateName = "${baseName}_$suffix.mp3"
+            candidateName = "${baseName}_$suffix.$ext"
             suffix++
         }
         val docUri = DocumentsContract.createDocument(
             context.contentResolver,
             folderUri,
-            "audio/mpeg",
+            audioFormat.mimeType,
             candidateName
-        ) ?: throw IllegalStateException("Could not create MP3 file on SD card")
+        ) ?: throw IllegalStateException("Could not create ${audioFormat.label} file on SD card")
 
         SafDirectTarget(
             context = context,
             docUri = docUri,
             fileName = candidateName,
-            storageLocation = storageLocation
+            storageLocation = storageLocation,
+            audioFormat = audioFormat
         )
     }
 
@@ -684,7 +743,8 @@ class RecordingsRepository(private val context: Context) {
                 customTitle = null,
                 storageLocation = storageLocation,
                 sdCardTreeUri = sdCardTreeUri,
-                timestampDate = Date()
+                timestampDate = Date(),
+                formatOverride = RecordingAudioFormat.MP3
             ).getOrElse { return@withContext Result.failure(it) }
             target = createdTarget
 
@@ -737,7 +797,7 @@ class RecordingsRepository(private val context: Context) {
             val files = publicDir.listFiles { file ->
                 file.isFile &&
                     !file.name.startsWith(".") &&
-                    file.extension.equals("mp3", ignoreCase = true) &&
+                    RecordingAudioFormat.isSupportedAudioFileName(file.name) &&
                     file.length() > 0L
             }.orEmpty()
             files.forEach { file ->
@@ -764,7 +824,7 @@ class RecordingsRepository(private val context: Context) {
             val legacyFiles = legacyDir.listFiles { file ->
                 file.isFile &&
                     !file.name.startsWith(".") &&
-                    file.extension.equals("mp3", ignoreCase = true) &&
+                    RecordingAudioFormat.isSupportedAudioFileName(file.name) &&
                     file.length() > 0L
             }.orEmpty()
             legacyFiles.forEach { file ->
@@ -820,7 +880,7 @@ class RecordingsRepository(private val context: Context) {
                     if (!relPath.equals(RELATIVE_MUSIC_VOICE_RECORDER, ignoreCase = true)) continue
 
                     val fileName = cursor.getString(nameCol).orEmpty()
-                    if (!fileName.endsWith(".mp3", ignoreCase = true)) continue
+                    if (!RecordingAudioFormat.isSupportedAudioFileName(fileName)) continue
 
                     val sizeBytes = cursor.getLong(sizeCol)
                     if (sizeBytes <= 0L) continue
@@ -852,7 +912,7 @@ class RecordingsRepository(private val context: Context) {
                     list.add(
                         Mp3Recording(
                             id = itemUri.toString(),
-                            displayName = fileName.removeSuffix(".mp3").removeSuffix(".MP3"),
+                            displayName = RecordingAudioFormat.stripAudioExtension(fileName),
                             fileName = fileName,
                             filePath = dataPath.ifBlank { itemUri.toString() },
                             durationMs = durationMs,
@@ -893,7 +953,7 @@ class RecordingsRepository(private val context: Context) {
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
                     val fileName = if (nameCol >= 0) cursor.getString(nameCol).orEmpty() else ""
-                    if (!fileName.endsWith(".mp3", ignoreCase = true)) continue
+                    if (!RecordingAudioFormat.isSupportedAudioFileName(fileName)) continue
                     val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
                     if (sizeBytes <= 0L) continue
 
@@ -905,7 +965,7 @@ class RecordingsRepository(private val context: Context) {
                     list.add(
                         Mp3Recording(
                             id = docUri.toString(),
-                            displayName = fileName.removeSuffix(".mp3").removeSuffix(".MP3"),
+                            displayName = RecordingAudioFormat.stripAudioExtension(fileName),
                             fileName = fileName,
                             filePath = docUri.toString(),
                             durationMs = durationMs,
@@ -979,11 +1039,12 @@ class RecordingsRepository(private val context: Context) {
                 return@withContext Result.failure(IllegalArgumentException("Name cannot be empty"))
             }
 
-            val targetFileName = if (cleaned.endsWith(".mp3", ignoreCase = true)) {
-                cleaned
-            } else {
-                "$cleaned.mp3"
+            val format = RecordingAudioFormat.fromFileName(recording.fileName)
+            val strippedBase = RecordingAudioFormat.stripAudioExtension(cleaned).trim()
+            if (strippedBase.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Name cannot be empty"))
             }
+            val targetFileName = "$strippedBase.${format.extension}"
 
             val uriStr = recording.contentUri
             if (!uriStr.isNullOrBlank()) {
@@ -998,7 +1059,7 @@ class RecordingsRepository(private val context: Context) {
                             throw IllegalStateException("Could not rename recording")
                         }
                         recording.copy(
-                            displayName = targetFileName.removeSuffix(".mp3").removeSuffix(".MP3"),
+                            displayName = RecordingAudioFormat.stripAudioExtension(targetFileName),
                             fileName = targetFileName
                         )
                     } else {
@@ -1006,7 +1067,7 @@ class RecordingsRepository(private val context: Context) {
                             ?: throw IllegalStateException("Could not rename recording on SD card")
                         recording.copy(
                             id = newUri.toString(),
-                            displayName = targetFileName.removeSuffix(".mp3").removeSuffix(".MP3"),
+                            displayName = RecordingAudioFormat.stripAudioExtension(targetFileName),
                             fileName = targetFileName,
                             filePath = newUri.toString(),
                             contentUri = newUri.toString()
@@ -1062,7 +1123,7 @@ class RecordingsRepository(private val context: Context) {
             )
         }
         return Intent(Intent.ACTION_SEND).apply {
-            type = "audio/mpeg"
+            type = recording.audioFormat.mimeType
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, recording.displayName)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -1086,7 +1147,7 @@ class RecordingsRepository(private val context: Context) {
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
                     put(MediaStore.Audio.Media.DISPLAY_NAME, recording.fileName)
-                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                    put(MediaStore.Audio.Media.MIME_TYPE, recording.audioFormat.mimeType)
                     put(MediaStore.Audio.Media.RELATIVE_PATH, RELATIVE_MUSIC_VOICE_RECORDER)
                     put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }

@@ -253,6 +253,7 @@ fun LibraryScreen(
     recordingToRename?.let { target ->
         RenameRecordingDialog(
             currentName = target.displayName,
+            fileExtension = target.audioFormat.extension,
             onDismiss = { recordingToRename = null },
             onConfirm = { newName ->
                 onRename(target, newName)
@@ -377,7 +378,7 @@ private fun RecordingItemCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${FormatUtils.formatDuration(recording.durationMs)} · ${FormatUtils.formatFileSize(recording.sizeBytes)}",
+                        text = "${FormatUtils.formatDuration(recording.durationMs)} · ${FormatUtils.formatFileSize(recording.sizeBytes)} · ${recording.audioFormat.label}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -601,6 +602,7 @@ private fun EmptyLibraryState(
 @Composable
 private fun RenameRecordingDialog(
     currentName: String,
+    fileExtension: String = "mp3",
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -619,7 +621,7 @@ private fun RenameRecordingDialog(
                 singleLine = true,
                 suffix = {
                     Text(
-                        text = ".mp3",
+                        text = ".$fileExtension",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )

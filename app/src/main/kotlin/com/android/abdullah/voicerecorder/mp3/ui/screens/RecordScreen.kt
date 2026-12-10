@@ -91,6 +91,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.abdullah.voicerecorder.mp3.R
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.service.LiveRecordingState
 import com.android.abdullah.voicerecorder.mp3.ui.components.StudioWaveformCard
@@ -340,6 +341,7 @@ fun RecordScreen(
                         status = liveState.status,
                         fileName = liveState.activeFileName,
                         encodedBytes = liveState.encodedBytes,
+                        audioFormat = liveState.audioFormat,
                         isPausedByTalkBack = liveState.isPausedByTalkBack
                     )
                 }
@@ -353,7 +355,8 @@ fun RecordScreen(
                     amplitudes = liveState.amplitudes,
                     currentLevelDb = liveState.currentLevelDb,
                     status = liveState.status,
-                    waveformHeight = waveformHeight
+                    waveformHeight = waveformHeight,
+                    audioFormat = liveState.audioFormat
                 )
 
                 if (!hasMicPermission && micPermissionDeniedOnce && liveState.status == RecorderStatus.IDLE) {
@@ -522,6 +525,7 @@ private fun ActiveRecordingStatusRow(
     status: RecorderStatus,
     fileName: String?,
     encodedBytes: Long,
+    audioFormat: RecordingAudioFormat = RecordingAudioFormat.M4A,
     isPausedByTalkBack: Boolean = false
 ) {
     val dotAlpha = if (status == RecorderStatus.RECORDING) {
@@ -550,7 +554,7 @@ private fun ActiveRecordingStatusRow(
     val badgeLabel = when (status) {
         RecorderStatus.RECORDING -> "REC"
         RecorderStatus.PAUSED -> "PAUSED"
-        RecorderStatus.FINALIZING -> "MP3"
+        RecorderStatus.FINALIZING -> audioFormat.label
         RecorderStatus.IDLE -> ""
     }
 
@@ -589,7 +593,8 @@ private fun ActiveRecordingStatusRow(
                             text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = statusTint
+                            color = statusTint,
+                            modifier = Modifier.testTag("recording_status_badge")
                         )
                     }
                 }

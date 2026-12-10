@@ -29,12 +29,14 @@ import com.android.abdullah.voicerecorder.mp3.MainActivity
 import com.android.abdullah.voicerecorder.mp3.R
 import com.android.abdullah.voicerecorder.mp3.audio.AudioHardwareHelper
 import com.android.abdullah.voicerecorder.mp3.audio.AudioPreProcessor
+import com.android.abdullah.voicerecorder.mp3.audio.DualMicInterviewMixer
+import com.android.abdullah.voicerecorder.mp3.audio.M4aEncoder
 import com.android.abdullah.voicerecorder.mp3.audio.Mp3Encoder
 import com.android.abdullah.voicerecorder.mp3.data.DirectRecordingTarget
 import com.android.abdullah.voicerecorder.mp3.data.RecordingsRepository
 import com.android.abdullah.voicerecorder.mp3.data.SavedRecordingResult
-import com.android.abdullah.voicerecorder.mp3.model.Mp3ChannelMode
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioSettings
 import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
@@ -57,6 +59,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.BufferedOutputStream
 import java.util.Date
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -67,7 +71,8 @@ data class LiveRecordingState(
     val currentLevelDb: Float = -60f,
     val amplitudes: List<Float> = emptyList(),
     val activeFileName: String? = null,
-    val isPausedByTalkBack: Boolean = false
+    val isPausedByTalkBack: Boolean = false,
+    val audioFormat: RecordingAudioFormat = RecordingAudioFormat.M4A
 )
 
 sealed interface RecordingEvent {
@@ -399,7 +404,9 @@ class Mp3RecordingService : Service() {
 
         val captureDate = Date()
         val cleanedCustomTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() }
-        val previewFileName = "${repository.buildBaseRecordingName(cleanedCustomTitle, captureDate)}.mp3"
+        val audioFormat = RecordingAudioFormat.forStorageLocation(storageLocation)
+        val previewFileName =
+            "${repository.buildBaseRecordingName(cleanedCustomTitle, captureDate)}.${audioFormat.extension}"
 
         activeAudioSettings = audioSettings
         currentTarget = null
@@ -428,7 +435,8 @@ class Mp3RecordingService : Service() {
             currentLevelDb = -60f,
             amplitudes = emptyList(),
             activeFileName = previewFileName,
-            isPausedByTalkBack = false
+            isPausedByTalkBack = false,
+            audioFormat = audioFormat
         )
 
         startForegroundCompat(
@@ -464,10 +472,10 @@ class Mp3RecordingService : Service() {
 
             currentTarget = target
             if (target.fileName != previewFileName) {
-                _state.update { it.copy(activeFileName = target.fileName) }
+                _state.update { it.copy(activeFileName = target.fileName, audioFormat = target.audioFormat) }
             }
 
-            runCaptureAndMp3Encode(
+            runCaptureAndEncode(
                 target = target,
                 config = config,
                 initialAudioSettings = audioSettings,
@@ -729,7 +737,7 @@ class Mp3RecordingService : Service() {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun runCaptureAndMp3Encode(
+    private suspend fun runCaptureAndEncode(
         target: DirectRecordingTarget,
         config: RecordingQualityConfig,
         initialAudioSettings: RecordingAudioSettings,
@@ -737,7 +745,7 @@ class Mp3RecordingService : Service() {
     ) {
         val sampleRate = config.sampleRate.hz
         val outChannels = config.channelMode.channels
-        val builtInMics = AudioHardwareHelper.getBuiltInMicInputDevices(applicationContext)
+        val micPair = AudioHardwareHelper.selectInterviewMicPair(applicationContext)
         val useInterviewMode = initialAudioSettings.micMode == RecordingMicMode.INTERVIEW &&
             AudioHardwareHelper.hasMultipleBuiltInMicrophones(applicationContext)
 
@@ -746,16 +754,20 @@ class Mp3RecordingService : Service() {
 
         var primaryRecord: AudioRecord? = null
         var secondaryRecord: AudioRecord? = null
+        var primaryReaderJob: Job? = null
+        var secondaryReaderJob: Job? = null
         var isDualConcurrentCapture = false
         var captureChannels = outChannels
-        var encoder: Mp3Encoder? = null
+        var mp3Encoder: Mp3Encoder? = null
+        var m4aEncoder: M4aEncoder? = null
         var outputStream: BufferedOutputStream? = null
         var totalBytesWritten = 0L
         var lastUiUpdateMs = 0L
         val amplitudeWindow = ArrayDeque<Float>(64)
 
         try {
-            if (useInterviewMode && builtInMics.size >= 2) {
+            if (useInterviewMode && micPair != null) {
+                val (micA, micB) = micPair
                 val minMonoBytes = AudioRecord.getMinBufferSize(
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
@@ -763,54 +775,61 @@ class Mp3RecordingService : Service() {
                 )
                 if (minMonoBytes > 0) {
                     val monoBufBytes = (minMonoBytes * 2).coerceAtLeast(4096)
-                    val rec1 = runCatching {
-                        AudioRecord(
-                            MediaRecorder.AudioSource.MIC,
-                            sampleRate,
-                            AudioFormat.CHANNEL_IN_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT,
-                            monoBufBytes
-                        ).apply {
-                            setPreferredDevice(builtInMics[0])
-                        }
-                    }.getOrNull()
+                    val sourcePairs = listOf(
+                        MediaRecorder.AudioSource.MIC to MediaRecorder.AudioSource.MIC,
+                        MediaRecorder.AudioSource.MIC to MediaRecorder.AudioSource.CAMCORDER
+                    )
+                    for ((src1, src2) in sourcePairs) {
+                        val rec1 = runCatching {
+                            AudioRecord(
+                                src1,
+                                sampleRate,
+                                AudioFormat.CHANNEL_IN_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT,
+                                monoBufBytes
+                            ).apply {
+                                setPreferredDevice(micA)
+                            }
+                        }.getOrNull()
 
-                    val rec2 = runCatching {
-                        AudioRecord(
-                            MediaRecorder.AudioSource.MIC,
-                            sampleRate,
-                            AudioFormat.CHANNEL_IN_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT,
-                            monoBufBytes
-                        ).apply {
-                            setPreferredDevice(builtInMics[1])
-                        }
-                    }.getOrNull()
+                        val rec2 = runCatching {
+                            AudioRecord(
+                                src2,
+                                sampleRate,
+                                AudioFormat.CHANNEL_IN_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT,
+                                monoBufBytes
+                            ).apply {
+                                setPreferredDevice(micB)
+                            }
+                        }.getOrNull()
 
-                    if (rec1 != null && rec1.state == AudioRecord.STATE_INITIALIZED &&
-                        rec2 != null && rec2.state == AudioRecord.STATE_INITIALIZED
-                    ) {
-                        val startedBoth = runCatching {
-                            rec1.startRecording()
-                            rec2.startRecording()
-                            rec1.recordingState == AudioRecord.RECORDSTATE_RECORDING &&
-                                rec2.recordingState == AudioRecord.RECORDSTATE_RECORDING
-                        }.getOrDefault(false)
+                        if (rec1 != null && rec1.state == AudioRecord.STATE_INITIALIZED &&
+                            rec2 != null && rec2.state == AudioRecord.STATE_INITIALIZED
+                        ) {
+                            val startedBoth = runCatching {
+                                rec1.startRecording()
+                                rec2.startRecording()
+                                rec1.recordingState == AudioRecord.RECORDSTATE_RECORDING &&
+                                    rec2.recordingState == AudioRecord.RECORDSTATE_RECORDING
+                            }.getOrDefault(false)
 
-                        if (startedBoth) {
-                            primaryRecord = rec1
-                            secondaryRecord = rec2
-                            isDualConcurrentCapture = true
-                            captureChannels = outChannels
+                            if (startedBoth) {
+                                primaryRecord = rec1
+                                secondaryRecord = rec2
+                                isDualConcurrentCapture = true
+                                captureChannels = outChannels
+                                break
+                            } else {
+                                runCatching { rec1.stop() }
+                                runCatching { rec1.release() }
+                                runCatching { rec2.stop() }
+                                runCatching { rec2.release() }
+                            }
                         } else {
-                            runCatching { rec1.stop() }
-                            runCatching { rec1.release() }
-                            runCatching { rec2.stop() }
-                            runCatching { rec2.release() }
+                            runCatching { rec1?.release() }
+                            runCatching { rec2?.release() }
                         }
-                    } else {
-                        runCatching { rec1?.release() }
-                        runCatching { rec2?.release() }
                     }
                 }
             }
@@ -915,22 +934,42 @@ class Mp3RecordingService : Service() {
                 )
             }
 
-            val activeEncoder = Mp3Encoder(
-                sampleRateHz = sampleRate,
-                channels = outChannels,
-                bitrateKbps = config.bitrate.kbps,
-                quality = 4
-            )
-            encoder = activeEncoder
-            val activeOutputStream = target.openOutputStream()
-            outputStream = activeOutputStream
+            val isM4aTarget = target.audioFormat == RecordingAudioFormat.M4A
+            val encodePcmBuf = ShortArray(((sampleRate / 50).coerceAtLeast(160)) * outChannels)
+            val mp3Buffer = if (isM4aTarget) ByteArray(0) else ByteArray((7200 + encodePcmBuf.size * 1.25).toInt())
+
+            if (isM4aTarget) {
+                m4aEncoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val descriptor = target.openSeekableFileDescriptor()
+                        ?: throw IllegalStateException("Unable to open M4A descriptor for ${target.fileName}")
+                    M4aEncoder.createForFileDescriptor(
+                        fd = descriptor.fileDescriptor,
+                        sampleRateHz = sampleRate,
+                        channels = outChannels,
+                        bitrateKbps = config.bitrate.kbps
+                    )
+                } else {
+                    val filePath = target.directFilePath
+                        ?: throw IllegalStateException("M4A direct file path unavailable")
+                    M4aEncoder.createForFilePath(
+                        outputPath = filePath,
+                        sampleRateHz = sampleRate,
+                        channels = outChannels,
+                        bitrateKbps = config.bitrate.kbps
+                    )
+                }
+            } else {
+                mp3Encoder = Mp3Encoder(
+                    sampleRateHz = sampleRate,
+                    channels = outChannels,
+                    bitrateKbps = config.bitrate.kbps,
+                    quality = 4
+                )
+                outputStream = target.openOutputStream()
+            }
 
             val framesPerChunk = (sampleRate / 50).coerceAtLeast(160) // ~20 ms chunks for crisp TalkBack gating
-            val monoBuf1 = ShortArray(framesPerChunk)
-            val monoBuf2 = ShortArray(framesPerChunk)
             val rawCaptureBuf = ShortArray(framesPerChunk * captureChannels.coerceAtLeast(1))
-            val encodePcmBuf = ShortArray(framesPerChunk * outChannels)
-            val mp3Buffer = ByteArray((7200 + encodePcmBuf.size * 1.25).toInt())
             val lookaheadBuffer = PcmLookaheadBuffer(
                 maxBufferedChunks = if (initialAudioSettings.pauseOnTalkBackSpeech) {
                     TALKBACK_LOOKAHEAD_CHUNKS
@@ -940,7 +979,36 @@ class Mp3RecordingService : Service() {
             )
             activeLookaheadBuffer = lookaheadBuffer
 
-            fun commitChunkToMp3(chunk: ShortArray) {
+            val interviewMixer = DualMicInterviewMixer()
+            val primaryQueue = if (isDualConcurrentCapture) ArrayBlockingQueue<ShortArray>(16) else null
+            val secondaryQueue = if (isDualConcurrentCapture) ArrayBlockingQueue<ShortArray>(16) else null
+
+            if (isDualConcurrentCapture && primaryRecord != null && secondaryRecord != null &&
+                primaryQueue != null && secondaryQueue != null
+            ) {
+                fun launchMicReader(record: AudioRecord, queue: ArrayBlockingQueue<ShortArray>): Job {
+                    return serviceScope.launch(Dispatchers.IO) {
+                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+                        val readBuf = ShortArray(framesPerChunk)
+                        while (isCapturing) {
+                            val count = record.read(readBuf, 0, framesPerChunk)
+                            if (count > 0) {
+                                val chunk = readBuf.copyOf(count)
+                                if (!queue.offer(chunk)) {
+                                    queue.poll()
+                                    queue.offer(chunk)
+                                }
+                            } else if (count < 0) {
+                                delay(5L)
+                            }
+                        }
+                    }
+                }
+                primaryReaderJob = launchMicReader(primaryRecord, primaryQueue)
+                secondaryReaderJob = launchMicReader(secondaryRecord, secondaryQueue)
+            }
+
+            fun commitChunkToEncoder(chunk: ShortArray) {
                 if (chunk.isEmpty()) return
                 var sumSquares = 0.0
                 for (sample in chunk) {
@@ -956,10 +1024,20 @@ class Mp3RecordingService : Service() {
                 }
                 val visualAmp = ((db + 52f) / 52f).coerceIn(0.03f, 1f)
 
-                val encodedCount = activeEncoder.encodePcm16(chunk, chunk.size, mp3Buffer)
-                if (encodedCount > 0) {
-                    activeOutputStream.write(mp3Buffer, 0, encodedCount)
-                    totalBytesWritten += encodedCount
+                val activeM4a = m4aEncoder
+                if (activeM4a != null) {
+                    activeM4a.encodePcm16(chunk, chunk.size)
+                    totalBytesWritten = activeM4a.totalBytesEncoded
+                } else {
+                    val activeMp3 = mp3Encoder
+                    val activeOut = outputStream
+                    if (activeMp3 != null && activeOut != null) {
+                        val encodedCount = activeMp3.encodePcm16(chunk, chunk.size, mp3Buffer)
+                        if (encodedCount > 0) {
+                            activeOut.write(mp3Buffer, 0, encodedCount)
+                            totalBytesWritten += encodedCount
+                        }
+                    }
                 }
 
                 if (amplitudeWindow.size >= 64) {
@@ -984,45 +1062,32 @@ class Mp3RecordingService : Service() {
             while (isCapturing) {
                 if (manualFlushRequested) {
                     manualFlushRequested = false
-                    lookaheadBuffer.drainAll().forEach { commitChunkToMp3(it) }
+                    lookaheadBuffer.drainAll().forEach { commitChunkToEncoder(it) }
                 }
 
                 val captureGeneration = lookaheadBuffer.currentGeneration()
-                val encodeSampleCount: Int = if (isDualConcurrentCapture && primaryRecord != null && secondaryRecord != null) {
-                    val r1 = primaryRecord.read(monoBuf1, 0, framesPerChunk)
-                    val r2 = secondaryRecord.read(monoBuf2, 0, framesPerChunk)
-                    if (r1 <= 0) {
-                        if (r1 < 0) delay(5L)
-                        continue
+                val encodeSampleCount: Int = if (isDualConcurrentCapture && primaryQueue != null && secondaryQueue != null) {
+                    val chunk1 = primaryQueue.poll(120L, TimeUnit.MILLISECONDS) ?: continue
+                    val chunk2 = secondaryQueue.poll() ?: if (!interviewMixer.secondaryStreamSilent) {
+                        secondaryQueue.poll(6L, TimeUnit.MILLISECONDS)
+                    } else {
+                        null
                     }
+
                     if (isPaused) continue
                     if (postResumeSkipChunks > 0) {
                         postResumeSkipChunks--
                         continue
                     }
 
-                    val commonFrames = if (r2 > 0) minOf(r1, r2) else r1
-                    if (outChannels == 2) {
-                        for (i in 0 until commonFrames) {
-                            val s1 = monoBuf1[i]
-                            val s2 = if (r2 > 0) monoBuf2[i] else s1
-                            encodePcmBuf[i * 2] = s1
-                            encodePcmBuf[i * 2 + 1] = s2
-                        }
-                        commonFrames * 2
-                    } else {
-                        for (i in 0 until commonFrames) {
-                            val s1 = monoBuf1[i].toFloat()
-                            val mixed = if (r2 > 0) {
-                                // Balanced interview summing prevents a single speaker from losing -6 dB
-                                (s1 + monoBuf2[i].toFloat()) * 0.65f
-                            } else {
-                                s1
-                            }
-                            encodePcmBuf[i] = AudioPreProcessor.softClampPcm16(mixed)
-                        }
-                        commonFrames
-                    }
+                    interviewMixer.mixDualMic(
+                        primaryPcm = chunk1,
+                        primarySamples = chunk1.size,
+                        secondaryPcm = chunk2 ?: ShortArray(0),
+                        secondarySamples = chunk2?.size ?: 0,
+                        outPcm = encodePcmBuf,
+                        outChannels = outChannels
+                    )
                 } else {
                     val rec = primaryRecord ?: break
                     val readCount = rec.read(rawCaptureBuf, 0, rawCaptureBuf.size)
@@ -1067,7 +1132,7 @@ class Mp3RecordingService : Service() {
                     0
                 }
                 lookaheadBuffer.setMaxBufferedChunks(targetLookahead).forEach { excessChunk ->
-                    if (!isPaused) commitChunkToMp3(excessChunk)
+                    if (!isPaused) commitChunkToEncoder(excessChunk)
                 }
 
                 preProcessor.processPcm16InPlace(
@@ -1086,10 +1151,12 @@ class Mp3RecordingService : Service() {
                     expectedGeneration = captureGeneration
                 )
                 if (readyChunk != null && !isPaused) {
-                    commitChunkToMp3(readyChunk)
+                    commitChunkToEncoder(readyChunk)
                 }
             }
 
+            primaryReaderJob?.cancel()
+            secondaryReaderJob?.cancel()
             runCatching { primaryRecord?.stop() }
             runCatching { secondaryRecord?.stop() }
 
@@ -1098,33 +1165,53 @@ class Mp3RecordingService : Service() {
                     !talkBackCoordinator.isAutoPausedByTalkBack &&
                     !(activeAudioSettings.pauseOnTalkBackSpeech && isTalkBackAudioCurrentlyPlaying())
                 if (safeToDrainLookahead) {
-                    lookaheadBuffer.drainAll().forEach { commitChunkToMp3(it) }
+                    lookaheadBuffer.drainAll().forEach { commitChunkToEncoder(it) }
                 } else {
                     lookaheadBuffer.clearAndBumpGeneration()
                 }
-                val flushed = encoder.flush(mp3Buffer)
-                if (flushed > 0) {
-                    outputStream.write(mp3Buffer, 0, flushed)
-                    totalBytesWritten += flushed
+                val activeM4a = m4aEncoder
+                if (activeM4a != null) {
+                    activeM4a.flush()
+                    totalBytesWritten = activeM4a.totalBytesEncoded
+                    activeM4a.close()
+                    m4aEncoder = null
+                } else {
+                    val activeMp3 = mp3Encoder
+                    val activeOut = outputStream
+                    if (activeMp3 != null && activeOut != null) {
+                        val flushed = activeMp3.flush(mp3Buffer)
+                        if (flushed > 0) {
+                            activeOut.write(mp3Buffer, 0, flushed)
+                            totalBytesWritten += flushed
+                        }
+                        activeOut.flush()
+                    }
                 }
-                outputStream.flush()
             } else {
                 lookaheadBuffer.clearAndBumpGeneration()
             }
         } catch (e: Exception) {
+            primaryReaderJob?.cancel()
+            secondaryReaderJob?.cancel()
+            runCatching { m4aEncoder?.close() }
+            m4aEncoder = null
             target.closeStream(outputStream)
             outputStream = null
-            runCatching { encoder?.close() }
+            runCatching { mp3Encoder?.close() }
+            mp3Encoder = null
             runCatching { preProcessor.release() }
             activePreProcessor = null
             activeLookaheadBuffer = null
             runCatching { primaryRecord?.release() }
             runCatching { secondaryRecord?.release() }
-            finishWithError(e.message ?: "MP3 encoding failed", target)
+            finishWithError(e.message ?: "${target.audioFormat.label} encoding failed", target)
             return
         } finally {
+            primaryReaderJob?.cancel()
+            secondaryReaderJob?.cancel()
+            runCatching { m4aEncoder?.close() }
             target.closeStream(outputStream)
-            runCatching { encoder?.close() }
+            runCatching { mp3Encoder?.close() }
             runCatching { preProcessor.release() }
             activePreProcessor = null
             activeLookaheadBuffer = null
@@ -1142,7 +1229,7 @@ class Mp3RecordingService : Service() {
                 _events.tryEmit(RecordingEvent.Saved(saved))
             } else {
                 target.discardAndDelete()
-                _events.tryEmit(RecordingEvent.Error("Could not save MP3 recording"))
+                _events.tryEmit(RecordingEvent.Error("Could not save ${target.audioFormat.label} recording"))
             }
         }
 
@@ -1212,7 +1299,7 @@ class Mp3RecordingService : Service() {
             paused = paused,
             pausedByTalkBack = pausedByTalkBack,
             elapsedMs = elapsedMsOverride ?: current.elapsedMs,
-            fileName = current.activeFileName ?: "Recording.mp3"
+            fileName = current.activeFileName ?: "Recording.${current.audioFormat.extension}"
         )
         manager.notify(NOTIFICATION_ID, notification)
     }

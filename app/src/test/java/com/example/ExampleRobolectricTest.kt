@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,6 +33,7 @@ import com.android.abdullah.voicerecorder.mp3.model.GitHubReleaseInfo
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Bitrate
 import com.android.abdullah.voicerecorder.mp3.model.Mp3SampleRate
 import com.android.abdullah.voicerecorder.mp3.model.RecorderStatus
+import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioSettings
 import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
@@ -78,9 +80,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 2_0 with versionCode 14`() {
-        assertEquals(14, BuildConfig.VERSION_CODE)
-        assertEquals("2.0", BuildConfig.VERSION_NAME)
+    fun `app version is 2_0_1 with versionCode 15`() {
+        assertEquals(15, BuildConfig.VERSION_CODE)
+        assertEquals("2.0.1", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -304,10 +306,12 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Version 1.0.7").assertIsDisplayed()
         composeRule.onNodeWithText("Current: Version 1.0.6.2").assertIsDisplayed()
 
-        // Markdown rendered without raw ##, **, *, or backticks
-        composeRule.onNodeWithText("What is new").assertIsDisplayed()
-        composeRule.onNodeWithText("Improved update flow with MarkdownViewer", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("## What is new", substring = true).assertDoesNotExist()
+        // Release notes rendered inside single plain-text node without raw ##, ---, **, *, or backticks
+        composeRule.onNodeWithTag("update_release_notes_body").assertIsDisplayed()
+        composeRule.onNodeWithText("What is new", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("- Improved update flow with MarkdownViewer", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("##", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("---", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("**update flow**", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("`MarkdownViewer`", substring = true).assertDoesNotExist()
 
@@ -930,6 +934,8 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Recording").assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithTag("settings_quality_option").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_storage_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_recording_format_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("M4A (AAC) — Automatic on Internal Storage").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_section_audio_preferences").performScrollTo().assertIsDisplayed().assert(isHeading)
         composeRule.onNodeWithText("Audio Preferences").assertIsDisplayed().assert(isHeading)
@@ -1038,4 +1044,43 @@ class ExampleRobolectricTest {
         assertEquals(1, drained.size)
         assertEquals(111.toShort(), drained[0][0])
     }
+
+    @Test
+    fun `record screen finalizing badge dynamically reflects m4a and mp3 formats`() {
+        val state = androidx.compose.runtime.mutableStateOf(
+            LiveRecordingState(
+                status = RecorderStatus.FINALIZING,
+                activeFileName = "Voice_test.m4a",
+                encodedBytes = 4096L,
+                audioFormat = RecordingAudioFormat.M4A
+            )
+        )
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                RecordScreen(
+                    liveState = state.value,
+                    draftTitle = "",
+                    onDraftTitleChange = {},
+                    onStartRecording = {},
+                    onPauseRecording = {},
+                    onResumeRecording = {},
+                    onStopAndSave = {},
+                    onDiscard = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("recording_status_badge").assertTextEquals("M4A")
+        composeRule.onNodeWithTag("waveform_status_label").assertTextEquals("M4A")
+        composeRule.onNodeWithText("Voice_test.m4a").assertIsDisplayed()
+
+        state.value = state.value.copy(
+            activeFileName = "Voice_test.mp3",
+            audioFormat = RecordingAudioFormat.MP3
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("recording_status_badge").assertTextEquals("MP3")
+        composeRule.onNodeWithTag("waveform_status_label").assertTextEquals("MP3")
+        composeRule.onNodeWithText("Voice_test.mp3").assertIsDisplayed()
+    }
 }
+

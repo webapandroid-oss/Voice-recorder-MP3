@@ -441,35 +441,14 @@ jobs:
             --local-jni-dir app/src/main/jniLibs
           ls -lh build/apk_stage/lib/*/libffmpeg.so
 
-      - name: Pack Native Libraries (lib/) & Multidex (.dex) into AAPT2 APK
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          ZIPALIGN="${SDK_ROOT}/build-tools/36.0.0/zipalign"
-
-          mkdir -p build/apk_stage/lib
-          if [ -d build/aapt2_in/aar_jni ] && [ -n "$(ls -A build/aapt2_in/aar_jni 2>/dev/null)" ]; then
-            cp -rn build/aapt2_in/aar_jni/* build/apk_stage/lib/ || true
-          fi
-
-          find build/dex_in -name "classes*.dex" -exec cp {} build/apk_stage/ \;
-          ls -lh build/apk_stage/classes*.dex
-          cp build/aapt2_in/base-resources.apk build/unaligned.apk
-
-          (
-            cd build/apk_stage
-            zip -q -0 -r ../unaligned.apk lib
-            zip -q ../unaligned.apk classes*.dex
-          )
-
-          "$ZIPALIGN" -P 16 -f 4 build/unaligned.apk build/aligned.apk
-          unzip -l build/aligned.apk | grep -E "classes.*\.dex|lib/.*\.so|resources\.arsc"
-
-      - name: Sign APK with Pinned Release Keystore (v2 + v3 + v3.1) using apksigner
+      - name: Package, Zipalign & Sign Variant APKs (64bit & 32bit)
         env:
           RELEASE_STORE_PASS: ${{ secrets.RELEASE_STORE_PASS }}
           RELEASE_KEY_PASS: ${{ secrets.RELEASE_KEY_PASS }}
+          VERSION_NAME: ${{ needs.compile-kotlin-dex.outputs.version_name }}
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          ZIPALIGN="${SDK_ROOT}/build-tools/36.0.0/zipalign"
           APKSIGNER="${SDK_ROOT}/build-tools/36.0.0/apksigner"
 
           KEYSTORE_PATH="system_runtime_workflow/release.jks"
@@ -482,40 +461,91 @@ jobs:
             exit 1
           fi
 
+          mkdir -p build/apk_stage/lib
+          if [ -d build/aapt2_in/aar_jni ] && [ -n "$(ls -A build/aapt2_in/aar_jni 2>/dev/null)" ]; then
+            cp -rn build/aapt2_in/aar_jni/* build/apk_stage/lib/ || true
+          fi
+          find build/dex_in -name "classes*.dex" -exec cp {} build/apk_stage/ \;
+          ls -lh build/apk_stage/classes*.dex
+
+          rm -rf release_apks
           mkdir -p release_apks
-          APK_OUT="release_apks/voice-recorder-v${{ needs.compile-kotlin-dex.outputs.version_name }}-release.apk"
-          "$APKSIGNER" sign \
-            --v1-signing-enabled false \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --v4-signing-enabled false \
-            --min-sdk-version 24 \
-            --rotation-min-sdk-version 33 \
-            --lineage "$LINEAGE_PATH" \
-            --ks "$KEYSTORE_PATH" \
-            --ks-key-alias release_v2v3 \
-            --ks-pass "pass:${STORE_PASS}" \
-            --key-pass "pass:${KEY_PASS}" \
-            --next-signer \
-            --ks "$KEYSTORE_PATH" \
-            --ks-key-alias release_v3_1 \
-            --ks-pass "pass:${STORE_PASS}" \
-            --key-pass "pass:${KEY_PASS}" \
-            --out "$APK_OUT" \
-            build/aligned.apk
 
-          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs -Werr --min-sdk-version 24 "$APK_OUT")"
-          echo "$VERIFY_OUT"
-          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
-          echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
-          echo "$VERIFY_OUT" | grep -q "Verified using v3.1 scheme (APK Signature Scheme v3.1): true"
-          echo "$VERIFY_OUT" | grep -q "key size (bits): 4096"
-          ls -lh "$APK_OUT"
+          package_and_sign_variant() {
+            local VARIANT_ID="$1"
+            shift
+            local ABIS=("$@")
 
-      - name: Upload Signed APK Workflow Artifact
+            local STAGE_DIR="build/variant_stage_${VARIANT_ID}"
+            local UNALIGNED_APK="build/unaligned-${VARIANT_ID}.apk"
+            local ALIGNED_APK="build/aligned-${VARIANT_ID}.apk"
+            local APK_OUT="release_apks/voice-recorder-v${VERSION_NAME}-${VARIANT_ID}-release.apk"
+
+            rm -rf "$STAGE_DIR" "$UNALIGNED_APK" "$ALIGNED_APK"
+            mkdir -p "$STAGE_DIR/lib" "$STAGE_DIR/assets"
+
+            for abi in "${ABIS[@]}"; do
+              if [ -d "build/apk_stage/lib/${abi}" ]; then
+                cp -r "build/apk_stage/lib/${abi}" "$STAGE_DIR/lib/${abi}"
+              fi
+            done
+
+            if [ ! -f "$STAGE_DIR/lib/${ABIS[0]}/libffmpeg.so" ]; then
+              echo "ERROR: Missing libffmpeg.so for variant $VARIANT_ID (expected ABI ${ABIS[0]})" >&2
+              exit 1
+            fi
+
+            printf '%s\n' "$VARIANT_ID" > "$STAGE_DIR/assets/apk_variant.txt"
+            cp build/apk_stage/classes*.dex "$STAGE_DIR/"
+            cp build/aapt2_in/base-resources.apk "$UNALIGNED_APK"
+
+            (
+              cd "$STAGE_DIR"
+              zip -q -0 -r "../unaligned-${VARIANT_ID}.apk" lib
+              zip -q -0 "../unaligned-${VARIANT_ID}.apk" assets/apk_variant.txt
+              zip -q "../unaligned-${VARIANT_ID}.apk" classes*.dex
+            )
+
+            "$ZIPALIGN" -P 16 -f 4 "$UNALIGNED_APK" "$ALIGNED_APK"
+            echo "=== Contents of ${VARIANT_ID} aligned APK ==="
+            unzip -l "$ALIGNED_APK" | grep -E "classes.*\.dex|lib/.*\.so|assets/apk_variant\.txt|resources\.arsc"
+
+            "$APKSIGNER" sign \
+              --v1-signing-enabled false \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --v4-signing-enabled false \
+              --min-sdk-version 24 \
+              --rotation-min-sdk-version 33 \
+              --lineage "$LINEAGE_PATH" \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias release_v2v3 \
+              --ks-pass "pass:${STORE_PASS}" \
+              --key-pass "pass:${KEY_PASS}" \
+              --next-signer \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias release_v3_1 \
+              --ks-pass "pass:${STORE_PASS}" \
+              --key-pass "pass:${KEY_PASS}" \
+              --out "$APK_OUT" \
+              "$ALIGNED_APK"
+
+            VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs -Werr --min-sdk-version 24 "$APK_OUT")"
+            echo "$VERIFY_OUT"
+            echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+            echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+            echo "$VERIFY_OUT" | grep -q "Verified using v3.1 scheme (APK Signature Scheme v3.1): true"
+            echo "$VERIFY_OUT" | grep -q "key size (bits): 4096"
+            ls -lh "$APK_OUT"
+          }
+
+          package_and_sign_variant "64bit" arm64-v8a x86_64
+          package_and_sign_variant "32bit" armeabi-v7a x86
+
+      - name: Upload Signed Variant APK Workflow Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: voice-recorder-apk-${{ github.run_number }}
+          name: voice-recorder-apks-${{ github.run_number }}
           path: release_apks/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -530,14 +560,8 @@ jobs:
         run: |
           mkdir -p build
           NOTES_FILE="build/release_notes.md"
-          APK_FILE=""
-          for f in release_apks/*.apk; do
-            if [ -f "$f" ]; then
-              APK_FILE="$f"
-              break
-            fi
-          done
-          APK_BASENAME="$(basename "${APK_FILE:-app.apk}")"
+          APK_64="release_apks/voice-recorder-v${VERSION_NAME}-64bit-release.apk"
+          APK_32="release_apks/voice-recorder-v${VERSION_NAME}-32bit-release.apk"
 
           git config --global --add safe.directory "${GITHUB_WORKSPACE:-$(pwd)}" 2>/dev/null || true
 
@@ -583,7 +607,8 @@ jobs:
 
             echo "### Build Info"
             echo "- **Version:** ${VERSION_NAME} (\`versionCode=${VERSION_CODE}\`)"
-            echo "- **APK:** \`${APK_BASENAME}\`"
+            [ -f "$APK_64" ] && echo "- **64-bit APK (arm64-v8a, x86_64):** \`$(basename "$APK_64")\`"
+            [ -f "$APK_32" ] && echo "- **32-bit APK (armeabi-v7a, x86):** \`$(basename "$APK_32")\`"
             echo "- **Build:** #${{ github.run_number }} (\`${{ github.sha }}\`)"
           } > "$NOTES_FILE"
 
@@ -592,7 +617,7 @@ jobs:
             cat "$NOTES_FILE" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Publish Signed APK & Update Feed Manifest to GitHub Release
+      - name: Publish Signed Variant APKs & Separate Update Manifests to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
@@ -606,50 +631,92 @@ jobs:
           CLEAN_NAME="$(printf '%s' "$INPUT_RELEASE_NAME" | xargs || true)"
           TAG="${CLEAN_TAG:-v${VERSION_NAME}-build.${{ github.run_number }}}"
           NAME="${CLEAN_NAME:-Voice Recorder v${VERSION_NAME} (Build #${{ github.run_number }})}"
-          APK_FILE=""
-          for f in release_apks/*.apk; do
-            if [ -f "$f" ]; then
-              APK_FILE="$f"
-              break
-            fi
-          done
-          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
-            echo "No APK file found in release_apks/" >&2
+          APK_64="release_apks/voice-recorder-v${VERSION_NAME}-64bit-release.apk"
+          APK_32="release_apks/voice-recorder-v${VERSION_NAME}-32bit-release.apk"
+          if [ ! -f "$APK_64" ] || [ ! -f "$APK_32" ]; then
+            echo "Missing expected variant APKs in release_apks/ ($APK_64, $APK_32)" >&2
             exit 1
           fi
           NOTES_FILE="build/release_notes.md"
-          MANIFEST_FILE="build/update-manifest.json"
+          MANIFEST_COMBINED="build/update-manifest.json"
+          MANIFEST_64="build/update-manifest-64bit.json"
+          MANIFEST_32="build/update-manifest-32bit.json"
 
-          python3 - "$APK_FILE" "$NOTES_FILE" "$MANIFEST_FILE" "$TAG" "$NAME" "$VERSION_NAME" "$VERSION_CODE" "$GITHUB_REPO" <<'PYEOF'
+          python3 - "$APK_64" "$APK_32" "$NOTES_FILE" "$MANIFEST_COMBINED" "$MANIFEST_64" "$MANIFEST_32" "$TAG" "$NAME" "$VERSION_NAME" "$VERSION_CODE" "$GITHUB_REPO" <<'PYEOF'
           import datetime
           import hashlib
           import json
-          import os
           import sys
           from pathlib import Path
           from urllib.parse import quote
 
-          apk_path, notes_path, manifest_path, tag, name, ver_name, ver_code, repo = sys.argv[1:9]
-          apk_file = Path(apk_path)
-          apk_basename = apk_file.name
-          apk_size = apk_file.stat().st_size
+          (
+              apk64_path,
+              apk32_path,
+              notes_path,
+              manifest_combined_path,
+              manifest64_path,
+              manifest32_path,
+              tag,
+              name,
+              ver_name,
+              ver_code,
+              repo,
+          ) = sys.argv[1:12]
 
-          sha256 = hashlib.sha256()
-          with apk_file.open("rb") as f:
-              for chunk in iter(lambda: f.read(65536), b""):
-                  sha256.update(chunk)
-          apk_sha256 = sha256.hexdigest()
+          def file_stats(apk_path: str, variant_id: str, label: str, abis: list[str]) -> dict:
+              apk_file = Path(apk_path)
+              apk_basename = apk_file.name
+              apk_size = apk_file.stat().st_size
+              sha256 = hashlib.sha256()
+              with apk_file.open("rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      sha256.update(chunk)
+              encoded_tag = quote(tag, safe="")
+              encoded_asset = quote(apk_basename, safe="")
+              return {
+                  "variant_id": variant_id,
+                  "label": label,
+                  "abis": abis,
+                  "apk_asset_name": apk_basename,
+                  "apk_download_url": f"https://github.com/{repo}/releases/download/{encoded_tag}/{encoded_asset}",
+                  "apk_size_bytes": apk_size,
+                  "apk_sha256": sha256.hexdigest(),
+              }
 
           notes = ""
           if Path(notes_path).is_file():
               notes = Path(notes_path).read_text(encoding="utf-8").strip()
 
           encoded_tag = quote(tag, safe="")
-          encoded_asset = quote(apk_basename, safe="")
           published_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          html_url = f"https://github.com/{repo}/releases/tag/{encoded_tag}"
 
-          manifest = {
-              "schema_version": 1,
+          v64 = file_stats(apk64_path, "64bit", "64-bit (arm64-v8a, x86_64)", ["arm64-v8a", "x86_64"])
+          v32 = file_stats(apk32_path, "32bit", "32-bit (armeabi-v7a, x86)", ["armeabi-v7a", "x86"])
+
+          def make_single_manifest(vinfo: dict) -> dict:
+              return {
+                  "schema_version": 2,
+                  "repository": repo,
+                  "variant_id": vinfo["variant_id"],
+                  "variant_label": vinfo["label"],
+                  "abis": vinfo["abis"],
+                  "tag_name": tag,
+                  "release_name": name,
+                  "version_name": ver_name,
+                  "version_code": int(ver_code),
+                  "release_notes": notes,
+                  "published_at": published_at,
+                  "apk_asset_name": vinfo["apk_asset_name"],
+                  "apk_download_url": vinfo["apk_download_url"],
+                  "apk_size_bytes": vinfo["apk_size_bytes"],
+                  "apk_sha256": vinfo["apk_sha256"],
+                  "html_url": html_url,
+              }
+
+          combined = {
+              "schema_version": 2,
               "repository": repo,
               "tag_name": tag,
               "release_name": name,
@@ -657,20 +724,29 @@ jobs:
               "version_code": int(ver_code),
               "release_notes": notes,
               "published_at": published_at,
-              "apk_asset_name": apk_basename,
-              "apk_download_url": f"https://github.com/{repo}/releases/download/{encoded_tag}/{encoded_asset}",
-              "apk_size_bytes": apk_size,
-              "apk_sha256": apk_sha256,
-              "html_url": f"https://github.com/{repo}/releases/tag/{encoded_tag}",
+              "html_url": html_url,
+              "variants": {
+                  "64bit": v64,
+                  "32bit": v32,
+              },
+              # Fallback top-level fields for older single-stream clients (v2.0.1 and earlier)
+              "apk_asset_name": v64["apk_asset_name"],
+              "apk_download_url": v64["apk_download_url"],
+              "apk_size_bytes": v64["apk_size_bytes"],
+              "apk_sha256": v64["apk_sha256"],
           }
 
-          Path(manifest_path).write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-          print(f"Generated update manifest: {manifest_path} (size={apk_size}, sha256={apk_sha256})")
+          Path(manifest_combined_path).write_text(json.dumps(combined, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          Path(manifest64_path).write_text(json.dumps(make_single_manifest(v64), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          Path(manifest32_path).write_text(json.dumps(make_single_manifest(v32), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+          print(f"Generated manifests: 64bit size={v64['apk_size_bytes']}, 32bit size={v32['apk_size_bytes']}")
           PYEOF
+
+          RELEASE_FILES=("$APK_64" "$APK_32" "$MANIFEST_COMBINED" "$MANIFEST_64" "$MANIFEST_32")
 
           publish_release() {
             if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" "$APK_FILE" "$MANIFEST_FILE" --clobber || return $?
+              gh release upload "$TAG" "${RELEASE_FILES[@]}" --clobber || return $?
               if [ -f "$NOTES_FILE" ]; then
                 gh release edit "$TAG" --title "$NAME" --notes-file "$NOTES_FILE" || true
               fi
@@ -685,18 +761,18 @@ jobs:
             fi
 
             if [ -f "$NOTES_FILE" ]; then
-              gh release create "$TAG" "$APK_FILE" "$MANIFEST_FILE" "${FLAGS[@]}" --notes-file "$NOTES_FILE" || \
-                gh release create "$TAG" "$APK_FILE" "$MANIFEST_FILE" "${FLAGS[@]}" --notes "Voice Recorder v${VERSION_NAME} (Build #${{ github.run_number }})"
+              gh release create "$TAG" "${RELEASE_FILES[@]}" "${FLAGS[@]}" --notes-file "$NOTES_FILE" || \
+                gh release create "$TAG" "${RELEASE_FILES[@]}" "${FLAGS[@]}" --notes "Voice Recorder v${VERSION_NAME} (Build #${{ github.run_number }})"
             else
-              gh release create "$TAG" "$APK_FILE" "$MANIFEST_FILE" "${FLAGS[@]}" --generate-notes || \
-                gh release create "$TAG" "$APK_FILE" "$MANIFEST_FILE" "${FLAGS[@]}" --notes "Voice Recorder v${VERSION_NAME} (Build #${{ github.run_number }})"
+              gh release create "$TAG" "${RELEASE_FILES[@]}" "${FLAGS[@]}" --generate-notes || \
+                gh release create "$TAG" "${RELEASE_FILES[@]}" "${FLAGS[@]}" --notes "Voice Recorder v${VERSION_NAME} (Build #${{ github.run_number }})"
             fi
           }
 
           if ! OUTPUT="$(publish_release 2>&1)"; then
             echo "$OUTPUT"
             if echo "$OUTPUT" | grep -qiE "403|Resource not accessible by integration|permission"; then
-              echo "::warning::Could not publish GitHub Release due to repository token permissions. Signed APK is still available in the workflow Artifacts section. Enable 'Read and write permissions' under Settings -> Actions -> General to publish Releases."
+              echo "::warning::Could not publish GitHub Release due to repository token permissions. Signed variant APKs are still available in the workflow Artifacts section. Enable 'Read and write permissions' under Settings -> Actions -> General to publish Releases."
               exit 0
             fi
             exit 1
@@ -704,21 +780,23 @@ jobs:
             echo "$OUTPUT"
           fi
 
-          if [ "$INPUT_RELEASE_MODE" = "published" ] && [ -f "$MANIFEST_FILE" ]; then
+          if [ "$INPUT_RELEASE_MODE" = "published" ] && [ -f "$MANIFEST_COMBINED" ]; then
             FEED_TMP="$(mktemp -d)"
-            cp "$MANIFEST_FILE" "$FEED_TMP/update-manifest.json"
+            cp "$MANIFEST_COMBINED" "$FEED_TMP/update-manifest.json"
+            cp "$MANIFEST_64" "$FEED_TMP/update-manifest-64bit.json"
+            cp "$MANIFEST_32" "$FEED_TMP/update-manifest-32bit.json"
             if (
               cd "$FEED_TMP"
               git init -q -b update-feed
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              git add update-manifest.json
-              git commit -q -m "Publish rate-limit-free update manifest for $TAG [skip ci]"
+              git add update-manifest.json update-manifest-64bit.json update-manifest-32bit.json
+              git commit -q -m "Publish variant update manifests for $TAG [skip ci]"
               git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPO}.git" update-feed:refs/heads/update-feed
             ); then
-              echo "Updated rate-limit-free CDN manifest on update-feed branch."
+              echo "Updated rate-limit-free CDN variant manifests on update-feed branch."
             else
-              echo "::warning::Could not update update-feed branch; GitHub Release update-manifest.json asset remains active."
+              echo "::warning::Could not update update-feed branch; GitHub Release update manifest assets remain active."
             fi
             rm -rf "$FEED_TMP"
           fi

@@ -18,6 +18,7 @@ import com.android.abdullah.voicerecorder.mp3.audio.FfmpegMp3Native
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Recording
 import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioFormat
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
+import com.android.abdullah.voicerecorder.mp3.util.DeviceUiHelper
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -274,7 +275,7 @@ class RecordingsRepository(private val context: Context) {
 
         val uuid = sdVolume.uuid
         val displayName = runCatching { sdVolume.getDescription(context) }.getOrNull()
-            ?.takeIf { it.isNotBlank() } ?: "SD Card"
+            ?.takeIf { it.isNotBlank() } ?: DeviceUiHelper.removableStorageDisplayName(context)
         val directoryPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { sdVolume.directory?.absolutePath }.getOrNull()
         } else {
@@ -338,7 +339,26 @@ class RecordingsRepository(private val context: Context) {
                 return true
             }
         }
-        return hasPersistedSafTreeAccess(savedTreeUri)
+        if (hasPersistedSafTreeAccess(savedTreeUri)) {
+            return true
+        }
+        return probeDirectDirectoryWritable(sdCardInfo.directoryPath)
+    }
+
+    private fun probeDirectDirectoryWritable(directoryPath: String?): Boolean {
+        if (directoryPath.isNullOrBlank()) return false
+        return try {
+            val dir = File(File(directoryPath, Environment.DIRECTORY_MUSIC), VOICE_RECORDER_FOLDER)
+            if (!dir.exists() && !dir.mkdirs()) return false
+            if (!dir.canWrite()) return false
+            val probe = File(dir, ".vr_probe_${System.currentTimeMillis()}.tmp")
+            probe.writeText("1")
+            val exists = probe.exists()
+            probe.delete()
+            exists
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun probeMediaStoreVolumeWritable(volumeName: String): Boolean {
@@ -431,9 +451,16 @@ class RecordingsRepository(private val context: Context) {
         val audioFormat = formatOverride ?: RecordingAudioFormat.forStorageLocation(storageLocation)
 
         if (storageLocation == StorageLocation.SD_CARD) {
+            val isTv = DeviceUiHelper.isTelevision(context)
             val sdCard = detectMountedSdCard()
                 ?: return Result.failure(
-                    IllegalStateException("SD card is not inserted. Insert an SD card or switch storage location to Internal Storage.")
+                    IllegalStateException(
+                        if (isTv) {
+                            "USB drive is not connected. Connect a USB flash drive or switch storage location to Internal Storage."
+                        } else {
+                            "SD card is not inserted. Insert an SD card or switch storage location to Internal Storage."
+                        }
+                    )
                 )
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !sdCard.mediaStoreVolumeName.isNullOrBlank()) {
@@ -459,8 +486,34 @@ class RecordingsRepository(private val context: Context) {
                 )
             }
 
+            if (probeDirectDirectoryWritable(sdCard.directoryPath)) {
+                return runCatching {
+                    val dir = File(
+                        File(sdCard.directoryPath!!, Environment.DIRECTORY_MUSIC),
+                        VOICE_RECORDER_FOLDER
+                    )
+                    if (!dir.exists()) dir.mkdirs()
+                    val ext = audioFormat.extension
+                    var candidate = File(dir, "$baseName.$ext")
+                    var suffix = 1
+                    while (candidate.exists()) {
+                        candidate = File(dir, "${baseName}_$suffix.$ext")
+                        suffix++
+                    }
+                    FileDirectTarget(
+                        context = context,
+                        file = candidate,
+                        storageLocation = StorageLocation.SD_CARD,
+                        audioFormat = audioFormat
+                    )
+                }
+            }
+
+            val storageLabel = DeviceUiHelper.removableStorageLowerLabel(context)
             return Result.failure(
-                IllegalStateException("SD card write permission is needed. Switch storage location to SD card in More Options.")
+                IllegalStateException(
+                    "$storageLabel write permission is needed. Switch storage location to $storageLabel in Settings."
+                )
             )
         }
 
@@ -815,6 +868,25 @@ class RecordingsRepository(private val context: Context) {
                 val dedupKey = "${rec.storageLocation}:${rec.fileName.lowercase(Locale.US)}:${rec.sizeBytes}"
                 if (seenKeys.add(dedupKey)) {
                     results.add(rec)
+                }
+            }
+        }
+
+        detectMountedSdCard()?.directoryPath?.let { removablePath ->
+            val removableDir = File(File(removablePath, Environment.DIRECTORY_MUSIC), VOICE_RECORDER_FOLDER)
+            if (removableDir.exists() && removableDir.isDirectory) {
+                val removableFiles = removableDir.listFiles { file ->
+                    file.isFile &&
+                        !file.name.startsWith(".") &&
+                        RecordingAudioFormat.isSupportedAudioFileName(file.name) &&
+                        file.length() > 0L
+                }.orEmpty()
+                removableFiles.forEach { file ->
+                    val rec = readRecordingMetadata(file, StorageLocation.SD_CARD)
+                    val dedupKey = "${rec.storageLocation}:${rec.fileName.lowercase(Locale.US)}:${rec.sizeBytes}"
+                    if (seenKeys.add(dedupKey)) {
+                        results.add(rec)
+                    }
                 }
             }
         }

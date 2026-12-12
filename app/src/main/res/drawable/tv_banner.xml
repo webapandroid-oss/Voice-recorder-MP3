@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Dark Studio Background -->
+    <path
+        android:fillColor="#111318"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- Subtle Ambient Surface Panel -->
+    <path
+        android:fillColor="#1A1D24"
+        android:pathData="M16,16h288a12,12 0 0 1 12,12v124a12,12 0 0 1 -12,12h-288a12,12 0 0 1 -12,-12v-124a12,12 0 0 1 12,-12z"
+        android:strokeColor="#2A2F3A"
+        android:strokeWidth="1.5" />
+
+    <!-- Outer Coral Glow Ring -->
+    <path
+        android:fillColor="#26FF3B30"
+        android:pathData="M96,90m-44,0a44,44 0 1,1 88,0a44,44 0 1,1 -88,0" />
+
+    <!-- Primary Record Circle -->
+    <path
+        android:fillColor="#FF3B30"
+        android:pathData="M96,90m-32,0a32,32 0 1,1 64,0a32,32 0 1,1 -64,0" />
+
+    <!-- Microphone Capsule inside Circle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M96,74c-3.87,0 -7,3.13 -7,7v10c0,3.87 3.13,7 7,7s7,-3.13 7,-7V81c0,-3.87 -3.13,-7 -7,-7z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M84,91c0,6.63 5.37,12 12,12s12,-5.37 12,-12M96,103v7M89,110h14"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.8" />
+
+    <!-- Studio Waveform Bars on Right -->
+    <path
+        android:fillColor="#FF5449"
+        android:pathData="M158,80h8a4,4 0 0 1 4,4v12a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v-12a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="#FF3B30"
+        android:pathData="M178,62h8a4,4 0 0 1 4,4v48a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v-48a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="#E5E7EB"
+        android:pathData="M198,72h8a4,4 0 0 1 4,4v28a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v-28a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="#FF3B30"
+        android:pathData="M218,54h8a4,4 0 0 1 4,4v64a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v-64a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="#E5E7EB"
+        android:pathData="M238,68h8a4,4 0 0 1 4,4v36a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v-36a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="#FF5449"
+        android:pathData="M258,78h8a4,4 0 0 1 4,4v16a4,4 0 0 1 -4,4h-8a4,4 0 0 1 -4,-4v-16a4,4 0 0 1 4,-4z" />
+</vector>

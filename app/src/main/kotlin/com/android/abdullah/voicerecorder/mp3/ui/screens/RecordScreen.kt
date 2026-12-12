@@ -100,6 +100,11 @@ import com.android.abdullah.voicerecorder.mp3.ui.theme.CyanAccent
 import com.android.abdullah.voicerecorder.mp3.ui.theme.EmeraldClean
 import com.android.abdullah.voicerecorder.mp3.ui.theme.StudioObsidian
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import com.android.abdullah.voicerecorder.mp3.ui.components.TvNavFocusRefs
+import com.android.abdullah.voicerecorder.mp3.ui.components.tvFocusHighlight
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -113,6 +118,8 @@ fun RecordRoute(
     onResumeRecording: () -> Unit,
     onStopAndSave: () -> Unit,
     onDiscard: () -> Unit,
+    isTv: Boolean = false,
+    tvRefs: TvNavFocusRefs? = null,
     modifier: Modifier = Modifier
 ) {
     val liveState by liveStateFlow.collectAsStateWithLifecycle()
@@ -126,6 +133,8 @@ fun RecordRoute(
         onResumeRecording = onResumeRecording,
         onStopAndSave = onStopAndSave,
         onDiscard = onDiscard,
+        isTv = isTv,
+        tvRefs = tvRefs,
         modifier = modifier
     )
 }
@@ -141,6 +150,8 @@ fun RecordScreen(
     onResumeRecording: () -> Unit,
     onStopAndSave: () -> Unit,
     onDiscard: () -> Unit,
+    isTv: Boolean = false,
+    tvRefs: TvNavFocusRefs? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -158,6 +169,12 @@ fun RecordScreen(
     }
     var micPermissionDeniedOnce by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    var hadActiveRecordingSession by remember { mutableStateOf(false) }
+    LaunchedEffect(liveState.status) {
+        if (liveState.status != RecorderStatus.IDLE) {
+            hadActiveRecordingSession = true
+        }
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -334,6 +351,20 @@ fun RecordScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .let { base ->
+                                if (isTv && tvRefs != null) {
+                                    base
+                                        .focusRequester(tvRefs.recordTitle)
+                                        .tvFocusHighlight(enabled = true, shape = MaterialTheme.shapes.medium)
+                                        .focusProperties {
+                                            up = tvRefs.recordTab
+                                            down = tvRefs.recordButton
+                                            left = tvRefs.header
+                                        }
+                                } else {
+                                    base
+                                }
+                            }
                             .testTag("recording_title_input")
                     )
                 } else {
@@ -426,6 +457,9 @@ fun RecordScreen(
         ) {
             TransportControlsDeck(
                 status = liveState.status,
+                isTv = isTv,
+                tvRefs = tvRefs,
+                restoreIdleFocusOnReturn = hadActiveRecordingSession,
                 onStart = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     requestMicAndStart()
@@ -627,6 +661,9 @@ private fun ActiveRecordingStatusRow(
 @Composable
 private fun TransportControlsDeck(
     status: RecorderStatus,
+    isTv: Boolean,
+    tvRefs: TvNavFocusRefs?,
+    restoreIdleFocusOnReturn: Boolean,
     onStart: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
@@ -644,10 +681,17 @@ private fun TransportControlsDeck(
         label = "transportDeckTransition"
     ) { idleMode ->
         if (idleMode) {
-            IdleRecordHeroButton(onStart = onStart)
+            IdleRecordHeroButton(
+                isTv = isTv,
+                tvRefs = tvRefs,
+                restoreIdleFocusOnReturn = restoreIdleFocusOnReturn,
+                onStart = onStart
+            )
         } else {
             ActiveRecordingTransportDock(
                 status = status,
+                isTv = isTv,
+                tvRefs = tvRefs,
                 onPause = onPause,
                 onResume = onResume,
                 onStopAndSave = onStopAndSave,
@@ -659,8 +703,16 @@ private fun TransportControlsDeck(
 
 @Composable
 private fun IdleRecordHeroButton(
+    isTv: Boolean,
+    tvRefs: TvNavFocusRefs?,
+    restoreIdleFocusOnReturn: Boolean,
     onStart: () -> Unit
 ) {
+    if (isTv && restoreIdleFocusOnReturn && tvRefs != null) {
+        LaunchedEffect(Unit) {
+            runCatching { tvRefs.recordButton.requestFocus() }
+        }
+    }
     val startLabel = stringResource(R.string.action_record)
     Surface(
         onClick = onStart,
@@ -672,6 +724,24 @@ private fun IdleRecordHeroButton(
             .fillMaxWidth(0.86f)
             .widthIn(min = 232.dp, max = 320.dp)
             .height(68.dp)
+            .let { base ->
+                if (isTv && tvRefs != null) {
+                    base
+                        .focusRequester(tvRefs.recordButton)
+                        .tvFocusHighlight(
+                            enabled = true,
+                            shape = CircleShape,
+                            focusColor = MaterialTheme.colorScheme.secondary
+                        )
+                        .focusProperties {
+                            left = tvRefs.header
+                            up = tvRefs.header
+                            right = tvRefs.recordTitle
+                        }
+                } else {
+                    base
+                }
+            }
             .semantics {
                 role = Role.Button
             }
@@ -714,11 +784,18 @@ private fun IdleRecordHeroButton(
 @Composable
 private fun ActiveRecordingTransportDock(
     status: RecorderStatus,
+    isTv: Boolean,
+    tvRefs: TvNavFocusRefs?,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStopAndSave: () -> Unit,
     onRequestDiscard: () -> Unit
 ) {
+    if (isTv && tvRefs != null) {
+        LaunchedEffect(Unit) {
+            runCatching { tvRefs.centerTransportButton.requestFocus() }
+        }
+    }
     val isBusyFinalizing = status == RecorderStatus.FINALIZING
     val haloScale = if (status == RecorderStatus.RECORDING) {
         val pulseTransition = rememberInfiniteTransition(label = "recordHalo")
@@ -767,6 +844,20 @@ private fun ActiveRecordingTransportDock(
                 modifier = Modifier
                     .weight(1f)
                     .height(64.dp)
+                    .let { base ->
+                        if (isTv && tvRefs != null) {
+                            base
+                                .focusRequester(tvRefs.discardButton)
+                                .tvFocusHighlight(enabled = true, shape = RoundedCornerShape(20.dp))
+                                .focusProperties {
+                                    left = tvRefs.header
+                                    right = tvRefs.centerTransportButton
+                                    up = tvRefs.header
+                                }
+                        } else {
+                            base
+                        }
+                    }
                     .semantics {
                         role = Role.Button
                     }
@@ -846,6 +937,24 @@ private fun ActiveRecordingTransportDock(
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .size(78.dp)
+                        .let { base ->
+                            if (isTv && tvRefs != null) {
+                                base
+                                    .focusRequester(tvRefs.centerTransportButton)
+                                    .tvFocusHighlight(
+                                        enabled = true,
+                                        shape = CircleShape,
+                                        focusColor = MaterialTheme.colorScheme.secondary
+                                    )
+                                    .focusProperties {
+                                        left = tvRefs.discardButton
+                                        right = tvRefs.saveButton
+                                        up = tvRefs.header
+                                    }
+                            } else {
+                                base
+                            }
+                        }
                         .semantics {
                             if (isBusyFinalizing) {
                                 contentDescription = finalizingDesc
@@ -916,6 +1025,19 @@ private fun ActiveRecordingTransportDock(
                 modifier = Modifier
                     .weight(1f)
                     .height(64.dp)
+                    .let { base ->
+                        if (isTv && tvRefs != null) {
+                            base
+                                .focusRequester(tvRefs.saveButton)
+                                .tvFocusHighlight(enabled = true, shape = RoundedCornerShape(20.dp))
+                                .focusProperties {
+                                    left = tvRefs.centerTransportButton
+                                    up = tvRefs.header
+                                }
+                        } else {
+                            base
+                        }
+                    }
                     .semantics {
                         role = Role.Button
                     }

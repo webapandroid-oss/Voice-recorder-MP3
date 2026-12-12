@@ -103,4 +103,9 @@
     <string name="settings_talkback_pause_title">Speak TalkBack sound while recording</string>
     <string name="settings_talkback_pause_subtitle">Instantly pauses recording during TalkBack speech and sound feedback and resumes right after so no screen reader audio is recorded</string>
     <string name="status_paused_talkback">Paused while TalkBack is speaking</string>
+    <string name="storage_usb_drive_label">USB Drive</string>
+    <string name="usb_drive_prompt_title">Save recordings to USB drive?</string>
+    <string name="usb_drive_prompt_body">A USB flash drive is connected. Switch storage location to save recordings directly in Music/Voice Recorder on your USB drive?</string>
+    <string name="action_switch_to_usb_drive">Change storage location to USB drive</string>
+    <string name="recording_format_usb_mp3">MP3 (LAME) — Automatic on USB Drive</string>
 </resources>

@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mic
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.SdCard
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -68,9 +72,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -89,18 +103,23 @@ import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.model.UpdateUiState
 import com.android.abdullah.voicerecorder.mp3.ui.components.QualitySettingsSheet
+import com.android.abdullah.voicerecorder.mp3.ui.components.TvNavFocusRefs
+import com.android.abdullah.voicerecorder.mp3.ui.components.rememberTvNavFocusRefs
+import com.android.abdullah.voicerecorder.mp3.ui.components.tvFocusHighlight
 import com.android.abdullah.voicerecorder.mp3.ui.screens.LibraryScreen
 import com.android.abdullah.voicerecorder.mp3.ui.screens.RecordRoute
 import com.android.abdullah.voicerecorder.mp3.ui.screens.SettingsScreen
 import com.android.abdullah.voicerecorder.mp3.ui.screens.UpdateScreen
 import com.android.abdullah.voicerecorder.mp3.ui.theme.EmeraldClean
 import com.android.abdullah.voicerecorder.mp3.ui.theme.VoiceRecorderTheme
+import com.android.abdullah.voicerecorder.mp3.util.DeviceUiHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceRecorderApp(
     openUpdatesSignal: Int = 0,
-    viewModel: VoiceRecorderViewModel = viewModel()
+    viewModel: VoiceRecorderViewModel = viewModel(),
+    isTv: Boolean = DeviceUiHelper.isTelevision(LocalContext.current)
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -126,6 +145,7 @@ fun VoiceRecorderApp(
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var showQualitySheet by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val tvRefs = rememberTvNavFocusRefs()
 
     val convertPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -172,7 +192,12 @@ fun VoiceRecorderApp(
             runCatching {
                 sdCardTreeLauncher.launch(intent)
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.message ?: "Unable to open SD card folder picker")
+                val fallbackMsg = if (isTv) {
+                    "USB drive folder picker is not available on this TV"
+                } else {
+                    "Unable to open SD card folder picker"
+                }
+                snackbarHostState.showSnackbar(err.message ?: fallbackMsg)
             }
         }
     }
@@ -208,7 +233,8 @@ fun VoiceRecorderApp(
                 onCancelDownload = viewModel::cancelDownload,
                 onInstallNow = viewModel::onInstallNowClicked,
                 onRequestUnknownSourcePermission = viewModel::onRequestUnknownSourcePermission,
-                onRefreshInstallPermission = viewModel::refreshInstallPermissionState
+                onRefreshInstallPermission = viewModel::refreshInstallPermissionState,
+                isTv = isTv
             )
         } else if (showSettingsScreen) {
             SettingsScreen(
@@ -233,18 +259,28 @@ fun VoiceRecorderApp(
                 },
                 onSwitchToSdCard = viewModel::requestSwitchToSdCard,
                 onSwitchToInternalStorage = viewModel::switchToInternalStorage,
-                onBack = viewModel::dismissSettingsScreen
+                onBack = viewModel::dismissSettingsScreen,
+                isTv = isTv
             )
         } else {
             BackHandler(enabled = currentDestination == MainDestination.LIBRARY) {
                 currentDestination = MainDestination.RECORD
             }
 
+            val isIdleRecording = recorderStatus == RecorderStatus.IDLE
+            val activeRecordTargetFocus = if (isIdleRecording) {
+                tvRefs.recordButton
+            } else {
+                tvRefs.centerTransportButton
+            }
+
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isExpandedLayout = maxWidth >= 840.dp
+        val isExpandedLayout = !isTv && maxWidth >= 840.dp
 
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .let { base -> if (isTv) base.padding(horizontal = 24.dp, vertical = 8.dp) else base },
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -253,7 +289,28 @@ fun VoiceRecorderApp(
                     title = {
                         Text(
                             text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier
+                                .let { base ->
+                                    if (isTv) {
+                                        base
+                                            .focusRequester(tvRefs.header)
+                                            .tvFocusHighlight(enabled = true, shape = RoundedCornerShape(10.dp))
+                                            .focusProperties {
+                                                right = tvRefs.moreOptions
+                                                down = if (currentDestination == MainDestination.RECORD) {
+                                                    activeRecordTargetFocus
+                                                } else {
+                                                    tvRefs.libraryTab
+                                                }
+                                            }
+                                            .focusable()
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    } else {
+                                        base
+                                    }
+                                }
+                                .testTag("app_header_title")
                         )
                     },
                     actions = {
@@ -264,7 +321,21 @@ fun VoiceRecorderApp(
                         Box {
                             IconButton(
                                 onClick = { moreMenuExpanded = true },
-                                modifier = Modifier.testTag("more_options_button")
+                                modifier = Modifier
+                                    .let { base ->
+                                        if (isTv) {
+                                            base
+                                                .focusRequester(tvRefs.moreOptions)
+                                                .tvFocusHighlight(enabled = true, shape = CircleShape)
+                                                .focusProperties {
+                                                    left = tvRefs.header
+                                                    down = tvRefs.libraryTab
+                                                }
+                                        } else {
+                                            base
+                                        }
+                                    }
+                                    .testTag("more_options_button")
                             ) {
                                 BadgedBox(
                                     badge = {
@@ -348,7 +419,7 @@ fun VoiceRecorderApp(
                 )
             },
             bottomBar = {
-                if (!isExpandedLayout) {
+                if (!isExpandedLayout && !isTv) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                         tonalElevation = 0.dp
@@ -418,6 +489,16 @@ fun VoiceRecorderApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                if (isTv) {
+                    TvNavigationTabsBar(
+                        currentDestination = currentDestination,
+                        recordingsCount = recordings.size,
+                        tvRefs = tvRefs,
+                        activeRecordTargetFocus = activeRecordTargetFocus,
+                        onSelectDestination = { currentDestination = it }
+                    )
+                }
+
                 val bannerRelease = when (val st = updateState) {
                     is UpdateUiState.Available -> st.release
                     is UpdateUiState.ReadyToInstall -> st.release
@@ -580,7 +661,9 @@ fun VoiceRecorderApp(
                                     onPauseRecording = viewModel::pauseRecording,
                                     onResumeRecording = viewModel::resumeRecording,
                                     onStopAndSave = viewModel::stopAndSaveRecording,
-                                    onDiscard = viewModel::discardRecording
+                                    onDiscard = viewModel::discardRecording,
+                                    isTv = isTv,
+                                    tvRefs = tvRefs
                                 )
                             }
                             MainDestination.LIBRARY -> {
@@ -607,7 +690,10 @@ fun VoiceRecorderApp(
                                     onExport = viewModel::exportToDevice,
                                     onDelete = viewModel::deleteRecording,
                                     onConvertToMp3 = { convertPickerLauncher.launch(arrayOf("audio/*")) },
-                                    onGoToRecord = { currentDestination = MainDestination.RECORD }
+                                    onGoToRecord = { currentDestination = MainDestination.RECORD },
+                                    isTv = isTv,
+                                    tvFirstTargetFocusRequester = tvRefs.libraryFirstTarget,
+                                    tvUpToTabFocusRequester = tvRefs.libraryTab
                                 )
                             }
                         }
@@ -635,20 +721,24 @@ fun VoiceRecorderApp(
                 containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 icon = {
                     Icon(
-                        imageVector = Icons.Outlined.SdCard,
+                        imageVector = if (isTv) Icons.Outlined.Usb else Icons.Outlined.SdCard,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
                 },
                 title = {
                     Text(
-                        text = stringResource(R.string.sd_card_prompt_title),
+                        text = stringResource(
+                            if (isTv) R.string.usb_drive_prompt_title else R.string.sd_card_prompt_title
+                        ),
                         style = MaterialTheme.typography.titleLarge
                     )
                 },
                 text = {
                     Text(
-                        text = stringResource(R.string.sd_card_prompt_body),
+                        text = stringResource(
+                            if (isTv) R.string.usb_drive_prompt_body else R.string.sd_card_prompt_body
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -656,7 +746,9 @@ fun VoiceRecorderApp(
                 confirmButton = {
                     Button(
                         onClick = viewModel::requestSwitchToSdCard,
-                        modifier = Modifier.testTag("sd_card_prompt_change_button")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                            .testTag("sd_card_prompt_change_button")
                     ) {
                         Text(stringResource(R.string.action_change))
                     }
@@ -664,12 +756,168 @@ fun VoiceRecorderApp(
                 dismissButton = {
                     TextButton(
                         onClick = viewModel::dismissSdCardPrompt,
-                        modifier = Modifier.testTag("sd_card_prompt_cancel_button")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                            .testTag("sd_card_prompt_cancel_button")
                     ) {
                         Text(stringResource(R.string.action_cancel))
                     }
                 },
                 modifier = Modifier.testTag("sd_card_prompt_dialog")
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvNavigationTabsBar(
+    currentDestination: MainDestination,
+    recordingsCount: Int,
+    tvRefs: TvNavFocusRefs,
+    activeRecordTargetFocus: androidx.compose.ui.focus.FocusRequester,
+    onSelectDestination: (MainDestination) -> Unit
+) {
+    LaunchedEffect(Unit) {
+        runCatching { tvRefs.recordTab.requestFocus() }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TvTopTabPill(
+            label = stringResource(R.string.tab_record),
+            icon = if (currentDestination == MainDestination.RECORD) Icons.Filled.Mic else Icons.Outlined.Mic,
+            selected = currentDestination == MainDestination.RECORD,
+            onClick = { onSelectDestination(MainDestination.RECORD) },
+            onFocused = {
+                if (currentDestination != MainDestination.RECORD) {
+                    onSelectDestination(MainDestination.RECORD)
+                }
+            },
+            modifier = Modifier
+                .focusRequester(tvRefs.recordTab)
+                .tvFocusHighlight(enabled = true, shape = RoundedCornerShape(14.dp))
+                .focusProperties {
+                    up = tvRefs.header
+                    left = tvRefs.header
+                    right = tvRefs.libraryTab
+                    down = activeRecordTargetFocus
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                        if (currentDestination != MainDestination.RECORD) {
+                            onSelectDestination(MainDestination.RECORD)
+                        }
+                        runCatching { activeRecordTargetFocus.requestFocus() }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .testTag("nav_record_tab")
+        )
+
+        val libraryLabel = if (recordingsCount > 0) {
+            "${stringResource(R.string.tab_library)} ($recordingsCount)"
+        } else {
+            stringResource(R.string.tab_library)
+        }
+        TvTopTabPill(
+            label = libraryLabel,
+            icon = if (currentDestination == MainDestination.LIBRARY) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic,
+            selected = currentDestination == MainDestination.LIBRARY,
+            onClick = { onSelectDestination(MainDestination.LIBRARY) },
+            onFocused = {
+                if (currentDestination != MainDestination.LIBRARY) {
+                    onSelectDestination(MainDestination.LIBRARY)
+                }
+            },
+            modifier = Modifier
+                .focusRequester(tvRefs.libraryTab)
+                .tvFocusHighlight(enabled = true, shape = RoundedCornerShape(14.dp))
+                .focusProperties {
+                    up = tvRefs.moreOptions
+                    left = tvRefs.recordTab
+                    right = tvRefs.moreOptions
+                    down = tvRefs.libraryFirstTarget
+                }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                        if (currentDestination != MainDestination.LIBRARY) {
+                            onSelectDestination(MainDestination.LIBRARY)
+                        }
+                        runCatching { tvRefs.libraryFirstTarget.requestFocus() }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                .testTag("nav_library_tab")
+        )
+    }
+}
+
+@Composable
+private fun TvTopTabPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        contentColor = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = modifier
+            .height(48.dp)
+            .onFocusChanged { state ->
+                if (state.isFocused) {
+                    onFocused()
+                }
+            }
+            .semantics {
+                this.selected = selected
+                role = Role.Tab
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1
             )
         }
     }

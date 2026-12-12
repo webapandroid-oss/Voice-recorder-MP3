@@ -44,6 +44,7 @@ import com.android.abdullah.voicerecorder.mp3.service.Mp3RecordingService
 import com.android.abdullah.voicerecorder.mp3.service.RecordingEvent
 import com.android.abdullah.voicerecorder.mp3.service.UpdateCheckEventBus
 import com.android.abdullah.voicerecorder.mp3.service.UpdateCheckJobService
+import com.android.abdullah.voicerecorder.mp3.util.DeviceUiHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -416,7 +417,12 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                     _storageLocation.value = StorageLocation.INTERNAL
                     settingsRepository.updateStorageLocation(StorageLocation.INTERNAL)
                     refreshRecordings()
-                    _uiMessages.tryEmit("SD card removed. Storage location switched to Internal Storage.")
+                    val msg = if (DeviceUiHelper.isTelevision(context)) {
+                        "USB drive removed. Storage location switched to Internal Storage."
+                    } else {
+                        "SD card removed. Storage location switched to Internal Storage."
+                    }
+                    _uiMessages.tryEmit(msg)
                 }
             } else {
                 val cardKey = detected.stableKey
@@ -456,7 +462,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 _storageLocation.value = StorageLocation.INTERNAL
                 settingsRepository.updateStorageLocation(StorageLocation.INTERNAL)
                 settingsRepository.updateLastPromptedSdCardKey(null)
-                _uiMessages.tryEmit("SD card not found")
+                val notFoundLabel = if (DeviceUiHelper.isTelevision(context)) "USB drive" else "SD card"
+                _uiMessages.tryEmit("$notFoundLabel not found")
                 return@launch
             }
             val savedTree = settingsRepository.sdCardTreeUriFlow.first()
@@ -469,7 +476,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
                 settingsRepository.updateStorageLocation(StorageLocation.SD_CARD)
                 settingsRepository.updateLastPromptedSdCardKey(sdCard.stableKey)
                 refreshRecordings()
-                _uiMessages.tryEmit("Storage location changed to SD card")
+                val switchedLabel = DeviceUiHelper.removableStorageLowerLabel(context)
+                _uiMessages.tryEmit("Storage location changed to $switchedLabel")
             } else {
                 _sdCardSafPickerEvents.tryEmit(recordingsRepository.buildOpenSdCardTreeIntent())
             }
@@ -489,7 +497,8 @@ class VoiceRecorderViewModel(application: Application) : AndroidViewModel(applic
             settingsRepository.updateStorageLocation(StorageLocation.SD_CARD)
             _sdCardInfo.value?.let { settingsRepository.updateLastPromptedSdCardKey(it.stableKey) }
             refreshRecordings()
-            _uiMessages.tryEmit("Storage location changed to SD card")
+            val switchedLabel = DeviceUiHelper.removableStorageLowerLabel(context)
+            _uiMessages.tryEmit("Storage location changed to $switchedLabel")
         }
     }
 

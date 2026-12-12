@@ -1,5 +1,36 @@
 package com.android.abdullah.voicerecorder.mp3.model
 
+enum class ApkVariant(
+    val id: String,
+    val label: String,
+    val manifestFileName: String,
+    val abis: Set<String>
+) {
+    BIT_64(
+        id = "64bit",
+        label = "64-bit",
+        manifestFileName = "update-manifest-64bit.json",
+        abis = setOf("arm64-v8a", "x86_64")
+    ),
+    BIT_32(
+        id = "32bit",
+        label = "32-bit",
+        manifestFileName = "update-manifest-32bit.json",
+        abis = setOf("armeabi-v7a", "x86")
+    );
+
+    companion object {
+        fun fromId(raw: String?): ApkVariant? {
+            val normalized = raw?.trim()?.lowercase() ?: return null
+            return when (normalized) {
+                "64bit", "64-bit", "arm64-v8a", "x86_64" -> BIT_64
+                "32bit", "32-bit", "armeabi-v7a", "x86" -> BIT_32
+                else -> null
+            }
+        }
+    }
+}
+
 data class GitHubReleaseInfo(
     val tagName: String,
     val releaseName: String,
@@ -11,7 +42,8 @@ data class GitHubReleaseInfo(
     val apkDownloadUrl: String,
     val apkSizeBytes: Long,
     val htmlUrl: String = "",
-    val apkSha256: String? = null
+    val apkSha256: String? = null,
+    val variantId: String? = null
 )
 
 sealed interface UpdateUiState {

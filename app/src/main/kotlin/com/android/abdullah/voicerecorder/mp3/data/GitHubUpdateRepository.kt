@@ -11,12 +11,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.util.Xml
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.text.HtmlCompat
+import com.android.abdullah.voicerecorder.mp3.model.ApkVariant
 import com.android.abdullah.voicerecorder.mp3.model.GitHubReleaseInfo
+import java.util.zip.ZipFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -150,12 +153,28 @@ class GitHubUpdateRepository(private val context: Context) {
         return try {
             val pkgInfo = getPackageInfoCompat(context.packageName, 0)
             InstalledVersionInfo(
-                versionName = pkgInfo?.versionName ?: "2.0.1",
-                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 15L
+                versionName = pkgInfo?.versionName ?: "2.0.2",
+                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 16L
             )
         } catch (_: Exception) {
-            InstalledVersionInfo(versionName = "2.0.1", versionCode = 15L)
+            InstalledVersionInfo(versionName = "2.0.2", versionCode = 16L)
         }
+    }
+
+    fun getInstalledApkVariant(): ApkVariant {
+        val assetMarker = runCatching {
+            context.assets.open(APK_VARIANT_ASSET).bufferedReader().use { it.readText().trim() }
+        }.getOrNull()
+
+        val bundledAbis = readApkBundledAbis(context.applicationInfo?.sourceDir)
+        val is64BitProcess = runCatching { Process.is64Bit() }.getOrElse {
+            defaultProcessVariant() == ApkVariant.BIT_64
+        }
+        return resolveApkVariant(
+            assetMarker = assetMarker,
+            bundledAbis = bundledAbis,
+            processIs64Bit = is64BitProcess
+        )
     }
 
     fun canRequestPackageInstalls(): Boolean {
@@ -283,6 +302,7 @@ class GitHubUpdateRepository(private val context: Context) {
         val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
         val installedVersionCode = getInstalledVersion().versionCode
         if (archiveVersionCode < installedVersionCode) return false
+        if (!hasCompatibleApkVariant(apkFile, getInstalledApkVariant())) return false
         if (isReleaseBuild() && !hasCompatibleSigningCertificate(apkFile)) return false
         return true
     }
@@ -454,6 +474,10 @@ class GitHubUpdateRepository(private val context: Context) {
             if (archiveVersionCode < installedVersionCode) {
                 throw SecurityException("Blocked downgrade APK (versionCode=$archiveVersionCode < $installedVersionCode).")
             }
+            val expectedVariant = getInstalledApkVariant()
+            if (!hasCompatibleApkVariant(tempFile, expectedVariant)) {
+                throw SecurityException("Downloaded APK does not match installed ${expectedVariant.label} variant.")
+            }
             if (isReleaseBuild() && !hasCompatibleSigningCertificate(tempFile)) {
                 throw SecurityException("Blocked APK with untrusted signing certificate.")
             }
@@ -489,14 +513,16 @@ class GitHubUpdateRepository(private val context: Context) {
      * Last-Modified conditional caching. Never touches api.github.com's 60 req/hr quota.
      */
     private fun fetchLatestReleaseUnlimited(repoSlug: String): GitHubReleaseInfo? {
-        val cachedRelease = loadCachedRelease(repoSlug)
+        val installedVariant = getInstalledApkVariant()
+        val cachedRelease = loadCachedRelease(repoSlug, installedVariant)
         var lastError: Throwable? = null
 
-        // 1) Primary: Static update-manifest.json published by build-apk.yml workflow (CDN-backed, 0 API limit)
+        // 1) Primary: Dedicated variant update manifest stream (update-manifest-64bit.json / update-manifest-32bit.json)
+        //    with fallback to combined update-manifest.json on update-feed branch or latest release assets.
         try {
-            val manifestResult = fetchFromWorkflowManifest(repoSlug, cachedRelease)
+            val manifestResult = fetchFromWorkflowManifest(repoSlug, cachedRelease, installedVariant)
             if (manifestResult != null) {
-                saveCachedRelease(repoSlug, manifestResult)
+                saveCachedRelease(repoSlug, manifestResult, installedVariant)
                 return manifestResult
             }
         } catch (ce: CancellationException) {
@@ -507,9 +533,9 @@ class GitHubUpdateRepository(private val context: Context) {
 
         // 2) Secondary: github.com/{owner}/{repo}/releases.atom (rate-limit-free + ETag 304)
         try {
-            val atomResult = fetchFromAtomFeed(repoSlug, cachedRelease)
+            val atomResult = fetchFromAtomFeed(repoSlug, cachedRelease, installedVariant)
             if (atomResult != null) {
-                saveCachedRelease(repoSlug, atomResult)
+                saveCachedRelease(repoSlug, atomResult, installedVariant)
                 return atomResult
             }
         } catch (ce: CancellationException) {
@@ -535,9 +561,9 @@ class GitHubUpdateRepository(private val context: Context) {
                     updatedAt = "",
                     htmlUrl = "https://github.com/$repoSlug/releases/tag/${Uri.encode(redirectTag)}"
                 )
-                val resolved = resolveReleaseAssetsForEntry(repoSlug, entry)
+                val resolved = resolveReleaseAssetsForEntry(repoSlug, entry, installedVariant)
                 if (resolved != null) {
-                    saveCachedRelease(repoSlug, resolved)
+                    saveCachedRelease(repoSlug, resolved, installedVariant)
                     return resolved
                 }
             }
@@ -555,14 +581,14 @@ class GitHubUpdateRepository(private val context: Context) {
 
     private fun fetchFromWorkflowManifest(
         repoSlug: String,
-        cachedRelease: GitHubReleaseInfo?
+        cachedRelease: GitHubReleaseInfo?,
+        installedVariant: ApkVariant
     ): GitHubReleaseInfo? {
-        // 1A) Fastly CDN raw endpoint on update-feed branch with ETag 304 support
-        val rawManifestUrl = "https://raw.githubusercontent.com/$repoSlug/$UPDATE_FEED_BRANCH/$UPDATE_MANIFEST_FILE"
         val prevRepo = cachePrefs.getString(KEY_CACHED_REPO, null)
-        val sameRepo = prevRepo == repoSlug
-        val prevEtag = if (sameRepo) cachePrefs.getString(KEY_MANIFEST_ETAG, null) else null
-        val prevModified = if (sameRepo) cachePrefs.getString(KEY_MANIFEST_LAST_MODIFIED, null) else null
+        val prevVariant = cachePrefs.getString(KEY_CACHED_VARIANT, null)
+        val sameStream = prevRepo == repoSlug && prevVariant == installedVariant.id
+        val prevEtag = if (sameStream) cachePrefs.getString(KEY_MANIFEST_ETAG, null) else null
+        val prevModified = if (sameStream) cachePrefs.getString(KEY_MANIFEST_LAST_MODIFIED, null) else null
 
         val extraHeaders = buildMap {
             if (!prevEtag.isNullOrBlank() && cachedRelease != null) {
@@ -574,98 +600,108 @@ class GitHubUpdateRepository(private val context: Context) {
         }
 
         var rawError: Throwable? = null
-        var rawConn: HttpURLConnection? = null
-        try {
-            rawConn = openFollowingRedirects(
-                urlString = rawManifestUrl,
-                acceptHeader = "application/json",
-                extraHeaders = extraHeaders,
-                allowAssetCdnHosts = true
-            )
-            val code = rawConn.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_MODIFIED &&
-                cachedRelease != null &&
-                isTrustedReleaseDownloadUrl(cachedRelease.apkDownloadUrl)
-            ) {
-                return cachedRelease
-            }
-            if (code in 200..299) {
-                val newEtag = rawConn.getHeaderField("ETag")?.trim()
-                val newLastModified = rawConn.getHeaderField("Last-Modified")?.trim()
-                val body = rawConn.inputStream.bufferedReader().use { it.readText() }
-                val parsed = parseUpdateManifestJson(body)
-                if (parsed != null && isTrustedReleaseDownloadUrl(parsed.apkDownloadUrl)) {
-                    saveManifestHeaders(repoSlug, newEtag, newLastModified)
-                    return parsed
+        val rawFeedFiles = listOf(installedVariant.manifestFileName, UPDATE_MANIFEST_FILE)
+        for ((index, manifestFileName) in rawFeedFiles.withIndex()) {
+            val rawManifestUrl = "https://raw.githubusercontent.com/$repoSlug/$UPDATE_FEED_BRANCH/$manifestFileName"
+            var rawConn: HttpURLConnection? = null
+            try {
+                rawConn = openFollowingRedirects(
+                    urlString = rawManifestUrl,
+                    acceptHeader = "application/json",
+                    extraHeaders = if (index == 0) extraHeaders else emptyMap(),
+                    allowAssetCdnHosts = true
+                )
+                val code = rawConn.responseCode
+                if (index == 0 &&
+                    code == HttpURLConnection.HTTP_NOT_MODIFIED &&
+                    cachedRelease != null &&
+                    isTrustedReleaseDownloadUrl(cachedRelease.apkDownloadUrl)
+                ) {
+                    return cachedRelease
                 }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            rawError = t
-        } finally {
-            rawConn?.disconnect()
-        }
-
-        // 1B) Fallback to GitHub Release asset manifest (releases/latest/download/update-manifest.json)
-        val releaseManifestUrl = "https://github.com/$repoSlug/releases/latest/download/$UPDATE_MANIFEST_FILE"
-        var probeConn: HttpURLConnection? = null
-        try {
-            val probeUrl = URL(releaseManifestUrl)
-            if (isAllowedGitHubUrl(probeUrl, allowAssetCdnHosts = false)) {
-                probeConn = (probeUrl.openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = false
-                    connectTimeout = 10_000
-                    readTimeout = 15_000
-                    requestMethod = "GET"
-                    setRequestProperty("User-Agent", USER_AGENT)
-                    setRequestProperty("Accept", "application/json")
-                }
-                val status = probeConn.responseCode
-                if (status in listOf(301, 302, 303, 307, 308)) {
-                    val loc = probeConn.getHeaderField("Location").orEmpty()
-                    val redirectedTag = loc.substringAfter("/releases/download/", "")
-                        .substringBefore('/')
-                        .trim()
-                    if (redirectedTag.isNotEmpty() &&
-                        cachedRelease != null &&
-                        cachedRelease.tagName == Uri.decode(redirectedTag) &&
-                        !cachedRelease.apkSha256.isNullOrBlank() &&
-                        isTrustedReleaseDownloadUrl(cachedRelease.apkDownloadUrl)
-                    ) {
-                        return cachedRelease
+                if (code in 200..299) {
+                    val newEtag = rawConn.getHeaderField("ETag")?.trim()
+                    val newLastModified = rawConn.getHeaderField("Last-Modified")?.trim()
+                    val body = rawConn.inputStream.bufferedReader().use { it.readText() }
+                    val parsed = parseUpdateManifestJson(body, installedVariant)
+                    if (parsed != null && isTrustedReleaseDownloadUrl(parsed.apkDownloadUrl)) {
+                        if (index == 0) {
+                            saveManifestHeaders(repoSlug, installedVariant, newEtag, newLastModified)
+                        }
+                        return parsed
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (rawError == null) rawError = t
+            } finally {
+                rawConn?.disconnect()
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Throwable) {
-            // Continue to full fetch below
-        } finally {
-            probeConn?.disconnect()
         }
 
-        var assetConn: HttpURLConnection? = null
-        try {
-            assetConn = openFollowingRedirects(
-                urlString = releaseManifestUrl,
-                acceptHeader = "application/json",
-                allowAssetCdnHosts = true
-            )
-            val code = assetConn.responseCode
-            if (code in 200..299) {
-                val body = assetConn.inputStream.bufferedReader().use { it.readText() }
-                val parsed = parseUpdateManifestJson(body)
-                if (parsed != null && isTrustedReleaseDownloadUrl(parsed.apkDownloadUrl)) {
-                    return parsed
+        // 1B) Fallback to GitHub Release asset manifest (variant stream first, then combined manifest)
+        for (manifestFileName in rawFeedFiles) {
+            val releaseManifestUrl = "https://github.com/$repoSlug/releases/latest/download/$manifestFileName"
+            var probeConn: HttpURLConnection? = null
+            try {
+                val probeUrl = URL(releaseManifestUrl)
+                if (isAllowedGitHubUrl(probeUrl, allowAssetCdnHosts = false)) {
+                    probeConn = (probeUrl.openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 10_000
+                        readTimeout = 15_000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", USER_AGENT)
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    val status = probeConn.responseCode
+                    if (status in listOf(301, 302, 303, 307, 308)) {
+                        val loc = probeConn.getHeaderField("Location").orEmpty()
+                        val redirectedTag = loc.substringAfter("/releases/download/", "")
+                            .substringBefore('/')
+                            .trim()
+                        if (redirectedTag.isNotEmpty() &&
+                            cachedRelease != null &&
+                            cachedRelease.tagName == Uri.decode(redirectedTag) &&
+                            cachedRelease.variantId == installedVariant.id &&
+                            !cachedRelease.apkSha256.isNullOrBlank() &&
+                            isTrustedReleaseDownloadUrl(cachedRelease.apkDownloadUrl)
+                        ) {
+                            return cachedRelease
+                        }
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Continue to full fetch below
+            } finally {
+                probeConn?.disconnect()
             }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            if (rawError == null) rawError = t
-        } finally {
-            assetConn?.disconnect()
+
+            var assetConn: HttpURLConnection? = null
+            try {
+                assetConn = openFollowingRedirects(
+                    urlString = releaseManifestUrl,
+                    acceptHeader = "application/json",
+                    allowAssetCdnHosts = true
+                )
+                val code = assetConn.responseCode
+                if (code in 200..299) {
+                    val body = assetConn.inputStream.bufferedReader().use { it.readText() }
+                    val parsed = parseUpdateManifestJson(body, installedVariant)
+                    if (parsed != null && isTrustedReleaseDownloadUrl(parsed.apkDownloadUrl)) {
+                        return parsed
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (rawError == null) rawError = t
+            } finally {
+                assetConn?.disconnect()
+            }
         }
 
         if (rawError != null) throw rawError
@@ -674,13 +710,15 @@ class GitHubUpdateRepository(private val context: Context) {
 
     private fun fetchFromAtomFeed(
         repoSlug: String,
-        cachedRelease: GitHubReleaseInfo?
+        cachedRelease: GitHubReleaseInfo?,
+        installedVariant: ApkVariant
     ): GitHubReleaseInfo? {
         val atomUrl = "https://github.com/$repoSlug/releases.atom"
         val prevRepo = cachePrefs.getString(KEY_CACHED_REPO, null)
-        val sameRepo = prevRepo == repoSlug
-        val prevEtag = if (sameRepo) cachePrefs.getString(KEY_ATOM_ETAG, null) else null
-        val prevModified = if (sameRepo) cachePrefs.getString(KEY_ATOM_LAST_MODIFIED, null) else null
+        val prevVariant = cachePrefs.getString(KEY_CACHED_VARIANT, null)
+        val sameStream = prevRepo == repoSlug && prevVariant == installedVariant.id
+        val prevEtag = if (sameStream) cachePrefs.getString(KEY_ATOM_ETAG, null) else null
+        val prevModified = if (sameStream) cachePrefs.getString(KEY_ATOM_LAST_MODIFIED, null) else null
 
         val extraHeaders = buildMap {
             if (!prevEtag.isNullOrBlank() && cachedRelease != null) {
@@ -734,13 +772,13 @@ class GitHubUpdateRepository(private val context: Context) {
                     cachedRelease.apkDownloadUrl.isNotBlank() &&
                     (entry.releaseNotes.isBlank() || cachedRelease.releaseNotes == entry.releaseNotes)
                 ) {
-                    saveAtomHeaders(repoSlug, newEtag, newLastModified)
+                    saveAtomHeaders(repoSlug, installedVariant, newEtag, newLastModified)
                     return cachedRelease
                 }
 
-                val release = resolveReleaseAssetsForEntry(repoSlug, entry)
+                val release = resolveReleaseAssetsForEntry(repoSlug, entry, installedVariant)
                 if (release != null) {
-                    saveAtomHeaders(repoSlug, newEtag, newLastModified)
+                    saveAtomHeaders(repoSlug, installedVariant, newEtag, newLastModified)
                     return release
                 }
             }
@@ -780,7 +818,8 @@ class GitHubUpdateRepository(private val context: Context) {
 
     private fun resolveReleaseAssetsForEntry(
         repoSlug: String,
-        entry: AtomReleaseEntry
+        entry: AtomReleaseEntry,
+        installedVariant: ApkVariant
     ): GitHubReleaseInfo? {
         val encodedTag = Uri.encode(entry.tagName)
         val assetsUrl = "https://github.com/$repoSlug/releases/expanded_assets/$encodedTag"
@@ -801,7 +840,7 @@ class GitHubUpdateRepository(private val context: Context) {
 
         val trustedAssets = apkAssets.filter { isTrustedReleaseDownloadUrl(it.downloadUrl) }
         if (trustedAssets.isEmpty()) return null
-        val chosen = selectBestApkAsset(trustedAssets)
+        val chosen = selectBestApkAsset(trustedAssets, installedVariant) ?: return null
         val exactSize = resolveRemoteFileSize(chosen.downloadUrl) ?: chosen.sizeBytes
 
         val versionName = extractVersionName(entry.tagName, entry.title, chosen.name)
@@ -818,7 +857,8 @@ class GitHubUpdateRepository(private val context: Context) {
             apkAssetName = chosen.name,
             apkDownloadUrl = chosen.downloadUrl,
             apkSizeBytes = exactSize,
-            htmlUrl = entry.htmlUrl
+            htmlUrl = entry.htmlUrl,
+            variantId = installedVariant.id
         )
     }
 
@@ -844,9 +884,15 @@ class GitHubUpdateRepository(private val context: Context) {
         }
     }
 
-    private fun saveManifestHeaders(repoSlug: String, etag: String?, lastModified: String?) {
+    private fun saveManifestHeaders(
+        repoSlug: String,
+        variant: ApkVariant,
+        etag: String?,
+        lastModified: String?
+    ) {
         cachePrefs.edit()
             .putString(KEY_CACHED_REPO, repoSlug)
+            .putString(KEY_CACHED_VARIANT, variant.id)
             .apply {
                 if (!etag.isNullOrBlank()) putString(KEY_MANIFEST_ETAG, etag)
                 if (!lastModified.isNullOrBlank()) putString(KEY_MANIFEST_LAST_MODIFIED, lastModified)
@@ -854,9 +900,15 @@ class GitHubUpdateRepository(private val context: Context) {
             .apply()
     }
 
-    private fun saveAtomHeaders(repoSlug: String, etag: String?, lastModified: String?) {
+    private fun saveAtomHeaders(
+        repoSlug: String,
+        variant: ApkVariant,
+        etag: String?,
+        lastModified: String?
+    ) {
         cachePrefs.edit()
             .putString(KEY_CACHED_REPO, repoSlug)
+            .putString(KEY_CACHED_VARIANT, variant.id)
             .apply {
                 if (!etag.isNullOrBlank()) putString(KEY_ATOM_ETAG, etag)
                 if (!lastModified.isNullOrBlank()) putString(KEY_ATOM_LAST_MODIFIED, lastModified)
@@ -864,7 +916,7 @@ class GitHubUpdateRepository(private val context: Context) {
             .apply()
     }
 
-    private fun saveCachedRelease(repoSlug: String, release: GitHubReleaseInfo) {
+    private fun saveCachedRelease(repoSlug: String, release: GitHubReleaseInfo, variant: ApkVariant) {
         val json = JSONObject().apply {
             put("tagName", release.tagName)
             put("releaseName", release.releaseName)
@@ -878,24 +930,29 @@ class GitHubUpdateRepository(private val context: Context) {
             put("apkDownloadUrl", release.apkDownloadUrl)
             put("apkSizeBytes", release.apkSizeBytes)
             put("htmlUrl", release.htmlUrl)
+            put("variantId", release.variantId ?: variant.id)
             if (!release.apkSha256.isNullOrBlank()) {
                 put("apkSha256", release.apkSha256)
             }
         }
         cachePrefs.edit()
             .putString(KEY_CACHED_REPO, repoSlug)
+            .putString(KEY_CACHED_VARIANT, variant.id)
             .putString(KEY_CACHED_RELEASE_JSON, json.toString())
             .apply()
     }
 
-    private fun loadCachedRelease(repoSlug: String): GitHubReleaseInfo? {
+    private fun loadCachedRelease(repoSlug: String, variant: ApkVariant): GitHubReleaseInfo? {
         if (!repoSlug.equals(TRUSTED_GITHUB_REPO, ignoreCase = true)) return null
         if (cachePrefs.getString(KEY_CACHED_REPO, null) != TRUSTED_GITHUB_REPO) return null
+        if (cachePrefs.getString(KEY_CACHED_VARIANT, null) != variant.id) return null
         val raw = cachePrefs.getString(KEY_CACHED_RELEASE_JSON, null) ?: return null
         return try {
             val json = JSONObject(raw)
             val downloadUrl = json.optString("apkDownloadUrl", "")
             val tagName = json.optString("tagName", "")
+            val cachedVariantId = json.optString("variantId", "").takeIf { it.isNotBlank() }
+            if (cachedVariantId != null && cachedVariantId != variant.id) return null
             if (downloadUrl.isBlank() || tagName.isBlank()) return null
             if (!isTrustedReleaseDownloadUrl(downloadUrl)) return null
             GitHubReleaseInfo(
@@ -909,7 +966,8 @@ class GitHubUpdateRepository(private val context: Context) {
                 apkDownloadUrl = downloadUrl,
                 apkSizeBytes = json.optLong("apkSizeBytes", -1L),
                 htmlUrl = json.optString("htmlUrl", ""),
-                apkSha256 = json.optString("apkSha256", "").takeIf { it.isNotBlank() }
+                apkSha256 = json.optString("apkSha256", "").takeIf { it.isNotBlank() },
+                variantId = cachedVariantId ?: variant.id
             )
         } catch (_: Exception) {
             null
@@ -1056,16 +1114,91 @@ class GitHubUpdateRepository(private val context: Context) {
         const val TRUSTED_GITHUB_REPO = "webapandroid-oss/Voice-recorder-MP3"
         private const val UPDATE_FEED_BRANCH = "update-feed"
         private const val UPDATE_MANIFEST_FILE = "update-manifest.json"
+        private const val APK_VARIANT_ASSET = "apk_variant.txt"
         private const val TRUSTED_DOWNLOAD_PREFIX = "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/"
         private const val UPDATES_DIR_NAME = "updates"
         private const val CACHE_PREFS_NAME = "github_update_cache"
         private const val KEY_CACHED_REPO = "cached_repo"
+        private const val KEY_CACHED_VARIANT = "cached_variant"
         private const val KEY_MANIFEST_ETAG = "manifest_etag"
         private const val KEY_MANIFEST_LAST_MODIFIED = "manifest_last_modified"
         private const val KEY_ATOM_ETAG = "atom_etag"
         private const val KEY_ATOM_LAST_MODIFIED = "atom_last_modified"
         private const val KEY_CACHED_RELEASE_JSON = "cached_release_json"
-        private const val USER_AGENT = "VoiceRecorder-Android-Updater/1.3"
+        private const val USER_AGENT = "VoiceRecorder-Android-Updater/1.4"
+
+        fun defaultProcessVariant(): ApkVariant {
+            val is64 = Build.SUPPORTED_64_BIT_ABIS.orEmpty().isNotEmpty()
+            return if (is64) ApkVariant.BIT_64 else ApkVariant.BIT_32
+        }
+
+        fun resolveApkVariant(
+            assetMarker: String?,
+            bundledAbis: Set<String>,
+            processIs64Bit: Boolean
+        ): ApkVariant {
+            ApkVariant.fromId(assetMarker)?.let { return it }
+            val has64 = bundledAbis.any { it == "arm64-v8a" || it == "x86_64" }
+            val has32 = bundledAbis.any { it == "armeabi-v7a" || it == "x86" }
+            return when {
+                has64 && !has32 -> ApkVariant.BIT_64
+                has32 && !has64 -> ApkVariant.BIT_32
+                processIs64Bit -> ApkVariant.BIT_64
+                else -> ApkVariant.BIT_32
+            }
+        }
+
+        private fun readApkBundledAbis(sourceDir: String?): Set<String> {
+            if (sourceDir.isNullOrBlank()) return emptySet()
+            val apkFile = File(sourceDir)
+            if (!apkFile.isFile) return emptySet()
+            return runCatching {
+                ZipFile(apkFile).use { zip ->
+                    val abis = mutableSetOf<String>()
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val name = entries.nextElement().name
+                        if (name.startsWith("lib/") && name.endsWith(".so")) {
+                            val abi = name.removePrefix("lib/").substringBefore('/')
+                            if (abi.isNotBlank()) abis.add(abi)
+                        }
+                    }
+                    abis
+                }
+            }.getOrDefault(emptySet())
+        }
+
+        fun hasCompatibleApkVariant(apkFile: File, expectedVariant: ApkVariant): Boolean {
+            if (!apkFile.isFile) return false
+            return runCatching {
+                ZipFile(apkFile).use { zip ->
+                    val markerEntry = zip.getEntry("assets/$APK_VARIANT_ASSET")
+                    if (markerEntry != null) {
+                        val markerText = zip.getInputStream(markerEntry).bufferedReader().use { it.readText().trim() }
+                        val parsed = ApkVariant.fromId(markerText)
+                        if (parsed != null && parsed != expectedVariant) {
+                            return false
+                        }
+                    }
+                    val bundledAbis = mutableSetOf<String>()
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val name = entries.nextElement().name
+                        if (name.startsWith("lib/") && name.endsWith(".so")) {
+                            val abi = name.removePrefix("lib/").substringBefore('/')
+                            if (abi.isNotBlank()) bundledAbis.add(abi)
+                        }
+                    }
+                    if (bundledAbis.isEmpty()) return true
+                    val has64 = bundledAbis.any { it == "arm64-v8a" || it == "x86_64" }
+                    val has32 = bundledAbis.any { it == "armeabi-v7a" || it == "x86" }
+                    when (expectedVariant) {
+                        ApkVariant.BIT_64 -> has64
+                        ApkVariant.BIT_32 -> has32
+                    }
+                }
+            }.getOrDefault(true)
+        }
 
         fun isTrustedReleaseDownloadUrl(urlString: String): Boolean {
             val trimmed = urlString.trim()
@@ -1243,16 +1376,38 @@ class GitHubUpdateRepository(private val context: Context) {
             return (value * multiplier).toLong().takeIf { it > 0L } ?: -1L
         }
 
-        private fun selectBestApkAsset(apkAssets: List<ParsedApkAsset>): ParsedApkAsset {
+        fun detectAssetVariant(assetName: String): ApkVariant? {
+            val lower = assetName.lowercase(Locale.US)
+            return when {
+                lower.contains("64bit") || lower.contains("arm64") || lower.contains("x86_64") -> ApkVariant.BIT_64
+                lower.contains("32bit") || lower.contains("armeabi") || Regex("""(^|[-_.])x86([-_.]|$)""").containsMatchIn(lower) -> ApkVariant.BIT_32
+                else -> null
+            }
+        }
+
+        fun selectBestApkAsset(
+            apkAssets: List<ParsedApkAsset>,
+            expectedVariant: ApkVariant = defaultProcessVariant()
+        ): ParsedApkAsset? {
+            if (apkAssets.isEmpty()) return null
             val supportedAbis = Build.SUPPORTED_ABIS.orEmpty().toList()
-            return apkAssets.firstOrNull { asset ->
-                supportedAbis.any { abi -> asset.name.contains(abi, ignoreCase = true) } &&
-                    asset.name.contains("release", ignoreCase = true)
-            } ?: apkAssets.firstOrNull { asset ->
-                supportedAbis.any { abi -> asset.name.contains(abi, ignoreCase = true) }
-            } ?: apkAssets.firstOrNull {
-                it.name.contains("release", ignoreCase = true)
-            } ?: apkAssets.first()
+            val variantSpecific = apkAssets.filter { detectAssetVariant(it.name) == expectedVariant }
+            if (variantSpecific.isNotEmpty()) {
+                return variantSpecific.firstOrNull { asset ->
+                    supportedAbis.any { abi -> asset.name.contains(abi, ignoreCase = true) } &&
+                        asset.name.contains("release", ignoreCase = true)
+                } ?: variantSpecific.firstOrNull {
+                    it.name.contains("release", ignoreCase = true)
+                } ?: variantSpecific.first()
+            }
+            // Fallback only to variant-neutral/universal APKs (never cross-match 64bit <-> 32bit)
+            val universalAssets = apkAssets.filter { detectAssetVariant(it.name) == null }
+            if (universalAssets.isNotEmpty()) {
+                return universalAssets.firstOrNull {
+                    it.name.contains("release", ignoreCase = true)
+                } ?: universalAssets.first()
+            }
+            return null
         }
 
         private fun htmlToReadableText(rawHtml: String): String {
@@ -1275,7 +1430,10 @@ class GitHubUpdateRepository(private val context: Context) {
                 .trim()
         }
 
-        fun parseReleaseJson(json: JSONObject): GitHubReleaseInfo? {
+        fun parseReleaseJson(
+            json: JSONObject,
+            expectedVariant: ApkVariant = defaultProcessVariant()
+        ): GitHubReleaseInfo? {
             if (json.optBoolean("draft", false)) return null
             val assets = json.optJSONArray("assets") ?: JSONArray()
             val apkAssets = mutableListOf<ParsedApkAsset>()
@@ -1290,7 +1448,7 @@ class GitHubUpdateRepository(private val context: Context) {
             }
             if (apkAssets.isEmpty()) return null
 
-            val chosenAsset = selectBestApkAsset(apkAssets)
+            val chosenAsset = selectBestApkAsset(apkAssets, expectedVariant) ?: return null
             val tagName = json.optString("tag_name", "").trim()
             val releaseName = json.optString("name", "").trim().ifEmpty { tagName }
             val body = json.optString("body", "").replace("\r\n", "\n").trim()
@@ -1311,28 +1469,23 @@ class GitHubUpdateRepository(private val context: Context) {
                 apkAssetName = chosenAsset.name,
                 apkDownloadUrl = chosenAsset.downloadUrl,
                 apkSizeBytes = chosenAsset.sizeBytes,
-                htmlUrl = htmlUrl
+                htmlUrl = htmlUrl,
+                variantId = detectAssetVariant(chosenAsset.name)?.id
             )
         }
 
-        fun parseUpdateManifestJson(rawJson: String): GitHubReleaseInfo? {
+        fun parseUpdateManifestJson(
+            rawJson: String,
+            expectedVariant: ApkVariant = defaultProcessVariant()
+        ): GitHubReleaseInfo? {
             return try {
                 val json = JSONObject(rawJson)
                 val tagName = json.optString("tag_name", json.optString("tagName", "")).trim()
-                val downloadUrl = json.optString("apk_download_url", json.optString("apkDownloadUrl", "")).trim()
-                if (tagName.isBlank() || downloadUrl.isBlank()) return null
+                if (tagName.isBlank()) return null
 
                 val releaseName = json.optString("release_name", json.optString("releaseName", tagName))
                     .trim()
                     .ifBlank { tagName }
-                val assetName = json.optString("apk_asset_name", json.optString("apkAssetName", "update.apk"))
-                    .trim()
-                    .ifBlank { "update.apk" }
-                val rawVersionName = json.optString("version_name", json.optString("versionName", "")).trim()
-                val versionName = rawVersionName.ifBlank {
-                    extractVersionName(tagName, releaseName, assetName)
-                        ?: tagName.removePrefix("v").ifBlank { "0.0.0" }
-                }
                 val releaseNotes = json.optString("release_notes", json.optString("releaseNotes", ""))
                     .replace("\r\n", "\n")
                     .trim()
@@ -1341,17 +1494,49 @@ class GitHubUpdateRepository(private val context: Context) {
                     json.has("versionCode") -> json.optLong("versionCode").takeIf { it > 0L }
                     else -> extractVersionCode(releaseNotes)
                 }
+                val publishedAt = json.optString("published_at", json.optString("publishedAt", "")).trim()
+                val htmlUrl = json.optString("html_url", json.optString("htmlUrl", "")).trim()
+
+                val variantsObj = json.optJSONObject("variants")
+                val selectedVariantObj = variantsObj?.optJSONObject(expectedVariant.id)
+                if (variantsObj != null && selectedVariantObj == null) {
+                    return null
+                }
+
+                val rootVariantId = json.optString("variant_id", json.optString("variantId", "")).trim()
+                if (selectedVariantObj == null && rootVariantId.isNotBlank()) {
+                    val parsedRootVariant = ApkVariant.fromId(rootVariantId)
+                    if (parsedRootVariant != null && parsedRootVariant != expectedVariant) {
+                        return null
+                    }
+                }
+
+                val sourceObj = selectedVariantObj ?: json
+                val downloadUrl = sourceObj.optString("apk_download_url", sourceObj.optString("apkDownloadUrl", "")).trim()
+                if (downloadUrl.isBlank()) return null
+
+                val assetName = sourceObj.optString("apk_asset_name", sourceObj.optString("apkAssetName", "update.apk"))
+                    .trim()
+                    .ifBlank { "update.apk" }
+                val assetVariant = detectAssetVariant(assetName)
+                if (assetVariant != null && assetVariant != expectedVariant) {
+                    return null
+                }
+
+                val rawVersionName = json.optString("version_name", json.optString("versionName", "")).trim()
+                val versionName = rawVersionName.ifBlank {
+                    extractVersionName(tagName, releaseName, assetName)
+                        ?: tagName.removePrefix("v").ifBlank { "0.0.0" }
+                }
                 val sizeBytes = when {
-                    json.has("apk_size_bytes") -> json.optLong("apk_size_bytes", -1L)
-                    json.has("apkSizeBytes") -> json.optLong("apkSizeBytes", -1L)
+                    sourceObj.has("apk_size_bytes") -> sourceObj.optLong("apk_size_bytes", -1L)
+                    sourceObj.has("apkSizeBytes") -> sourceObj.optLong("apkSizeBytes", -1L)
                     else -> -1L
                 }
-                val sha256 = json.optString("apk_sha256", json.optString("apkSha256", ""))
+                val sha256 = sourceObj.optString("apk_sha256", sourceObj.optString("apkSha256", ""))
                     .trim()
                     .lowercase(Locale.US)
                     .takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' } }
-                val publishedAt = json.optString("published_at", json.optString("publishedAt", "")).trim()
-                val htmlUrl = json.optString("html_url", json.optString("htmlUrl", "")).trim()
 
                 GitHubReleaseInfo(
                     tagName = tagName,
@@ -1364,7 +1549,8 @@ class GitHubUpdateRepository(private val context: Context) {
                     apkDownloadUrl = downloadUrl,
                     apkSizeBytes = sizeBytes,
                     htmlUrl = htmlUrl,
-                    apkSha256 = sha256
+                    apkSha256 = sha256,
+                    variantId = expectedVariant.id
                 )
             } catch (_: Exception) {
                 null

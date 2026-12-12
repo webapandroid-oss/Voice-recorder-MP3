@@ -37,10 +37,11 @@
 
 ## Download
 
-Download the latest signed release APK from **[GitHub Releases](https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/latest)**.
+Download the latest signed release APK variant for your device from **[GitHub Releases](https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/latest)**:
 
-- Supports `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` architectures with 16 KB ELF page-size alignment.
-- Built-in in-app release updater verifies APK SHA-256 checksums and signing certificates before installation.
+- **`voice-recorder-vX.Y.Z-64bit-release.apk`** — Smaller build for modern 64-bit phones, tablets, and Android TVs (`arm64-v8a`, `x86_64`).
+- **`voice-recorder-vX.Y.Z-32bit-release.apk`** — Dedicated build for 32-bit Android devices and TVs (`armeabi-v7a`, `x86`).
+- Every APK includes 16 KB ELF page-size alignment and a dedicated per-variant in-app update stream (`64bit` or `32bit`) that verifies ABI compatibility, SHA-256 checksums, and signing certificates so 64-bit and 32-bit builds never cross-install.
 
 ---
 
@@ -54,13 +55,14 @@ Download the latest signed release APK from **[GitHub Releases](https://github.c
 - **Background Foreground Service:** Keeps recording reliably when your screen locks or while switching apps, with notification controls for **Pause / Resume** and **Save**.
 - **Live Waveform & Tabular Meter:** Displays a 56-bar real-time waveform, 28-segment dBFS VU meter, `MM:SS.d` timer, active filename, and live encoded file size.
 
-### Organization, Playback & Accessibility
-- **Direct Storage Saving & Smart SD Card Detection:** Saves directly to `Music/Voice Recorder` on Internal Storage or SD Card without intermediate cache files. Prompts once per SD card insertion and automatically reverts to Internal Storage if the SD card is removed.
+### Organization, Playback, Android TV & Accessibility
+- **Direct Storage Saving, SD Card & Android TV USB Drive Support:** Saves directly to `Music/Voice Recorder` on Internal Storage, SD Cards, or Android TV USB flash drives without intermediate cache files. Prompts once when external media is connected and automatically falls back to Internal Storage upon removal.
+- **Android TV D-Pad & Media Remote Control:** Features Leanback home banner, overscan-aware TV layout (`layout-television`), auto-selecting top **Record / Recordings** tabs on D-pad focus, instant **Pause** auto-focus on recording start, direct **Header ↔ More Options** navigation, and media key / Left-Right `-10s` / `+10s` library playback control.
 - **Accessible Controls & Material 3 Themes:** Simplified transport buttons (**Record**, **Pause**, **Resume**, **Save**, **Discard**), semantic headings across every Settings section, and switchable **Dark Theme** / **Light Theme**.
-- **Recordings Library & Converter:** Search by name, sort by **Newest**, **Oldest**, **Longest**, or **Largest**, rename while preserving `.m4a` / `.mp3` extensions, share, export SD card files to Internal Storage, or convert external audio files to MP3.
+- **Recordings Library & Converter:** Search by name, sort by **Newest**, **Oldest**, **Longest**, or **Largest**, rename while preserving `.m4a` / `.mp3` extensions, share, export external files to Internal Storage, or convert external audio files to MP3.
 - **Inline Audio Player:** Play `.m4a` and `.mp3` recordings directly inside library cards with a seek slider, `-10s` / `+10s` skip buttons, and playback speed control (`0.75x`, `1.0x`, `1.25x`, `1.5x`, `2.0x`).
-- **Adaptive Phone & Tablet UI:** Bottom navigation on compact screens and a side-by-side split view on wide screens (`>= 840dp`).
-- **Clean In-App Release Updater:** Checks GitHub Releases automatically or on demand and renders release notes as clean, screen-reader-friendly plain text.
+- **Adaptive Phone, Tablet & TV UI:** Bottom navigation on compact phones, side-by-side split view on non-TV tablets (`>= 840dp`), and top-tabbed D-pad layout on Android TVs.
+- **Per-Variant In-App Release Updater:** Checks `64bit` or `32bit` release feeds automatically or on demand and renders release notes as clean, screen-reader-friendly plain text.
 
 ---
 
@@ -73,7 +75,7 @@ Configure **Bitrate**, **Sample Rate**, and **Channels** before recording from *
 | **Bitrate** | `48`, `64`, `96`, `128`, `160`, `192`, `256`, `320 kbps` | `192 kbps` |
 | **Sample Rate** | `8`, `16`, `22.05`, `32`, `44.1`, `48 kHz` | `44.1 kHz` |
 | **Channels** | `Mono`, `Stereo` | `Mono` |
-| **Output Format** | `.m4a` (Internal Storage) / `.mp3` (SD Card) | Automatic by storage |
+| **Output Format** | `.m4a` (Internal Storage) / `.mp3` (SD Card or USB Drive) | Automatic by storage |
 
 ### Bitrate Guide
 
@@ -100,8 +102,12 @@ Configure **Bitrate**, **Sample Rate**, and **Channels** before recording from *
 
 ### Listen & Manage Recordings
 1. Open the **Recordings** tab (or right pane on tablets) and filter by search or **Newest / Oldest / Longest / Largest**.
-2. Tap **Play** on any card to use the inline seek bar, `-10s` / `+10s` skip controls, and `0.75x–2.0x` playback speed selector.
-3. Tap **⋮** on any card to **Rename**, **Share**, **Save** (copy SD card files to Internal `Music/Voice Recorder`), or **Delete**.
+2. Tap **Play** (or press **OK** / **Play** on a TV remote) on any card to use the inline seek bar, `-10s` / `+10s` skip controls (or **Left / Right** on TV), and `0.75x–2.0x` playback speed selector.
+3. Tap **⋮** on any card to **Rename**, **Share**, **Save** (copy SD card or USB drive files to Internal `Music/Voice Recorder`), or **Delete**.
+
+### Android TV Remote Controls
+- **Top Tabs:** Press **Left / Right** between **Record** and **Recordings** to switch tabs immediately; press **Down** on **Record** to focus the **Record** button, or **Down** on **Recordings** to enter your library.
+- **Recording Flow:** Press **OK** on **Record** to start capture (**Pause** is auto-focused in the same spot), press **OK** to switch between **Pause / Resume**, press **Right** to focus **Save**, or **Left** from **Record / Discard** to reach the **Voice Recorder** header (**Right** from header opens **More Options**).
 
 ---
 

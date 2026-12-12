@@ -3,12 +3,17 @@ package com.android.abdullah.voicerecorder.mp3
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.media.AudioAttributes
+import android.view.LayoutInflater
+import android.widget.FrameLayout
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -20,7 +25,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
 import com.android.abdullah.voicerecorder.mp3.audio.AudioPreProcessor
 import com.android.abdullah.voicerecorder.mp3.data.GitHubUpdateRepository
@@ -65,6 +72,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Calendar
 
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ExampleRobolectricTest {
@@ -80,9 +88,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 2_0_1 with versionCode 15`() {
-        assertEquals(15, BuildConfig.VERSION_CODE)
-        assertEquals("2.0.1", BuildConfig.VERSION_NAME)
+    fun `app version is 2_0_2 with versionCode 16`() {
+        assertEquals(16, BuildConfig.VERSION_CODE)
+        assertEquals("2.0.2", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -1081,6 +1089,312 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithTag("recording_status_badge").assertTextEquals("MP3")
         composeRule.onNodeWithTag("waveform_status_label").assertTextEquals("MP3")
         composeRule.onNodeWithText("Voice_test.mp3").assertIsDisplayed()
+    }
+
+    @Test
+    fun `android tv manifest declares leanback banner and optional hardware features`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val appInfo = context.applicationInfo
+        assertTrue(appInfo.banner != 0)
+
+        val pkgInfo = pm.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_CONFIGURATIONS or PackageManager.GET_ACTIVITIES
+        )
+        val features = pkgInfo.reqFeatures?.associate { it.name to it.flags }.orEmpty()
+        assertTrue(features.containsKey(PackageManager.FEATURE_TOUCHSCREEN))
+        assertTrue(features.containsKey(PackageManager.FEATURE_LEANBACK))
+        assertTrue(features.containsKey(PackageManager.FEATURE_MICROPHONE))
+
+        val leanbackIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+            addCategory(android.content.Intent.CATEGORY_LEANBACK_LAUNCHER)
+            setPackage(context.packageName)
+        }
+        val resolved = pm.queryIntentActivities(leanbackIntent, 0)
+        assertTrue("Expected LEANBACK_LAUNCHER activity", resolved.isNotEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    fun `television resource qualifier inflates tv_recording_layout xml cleanly`() {
+        val baseContext = ApplicationProvider.getApplicationContext<Context>()
+        val tvConfig = Configuration(baseContext.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_TELEVISION
+        }
+        val tvContext = baseContext.createConfigurationContext(tvConfig)
+        val root = LayoutInflater.from(tvContext).inflate(
+            R.layout.tv_recording_layout,
+            FrameLayout(tvContext),
+            false
+        )
+        assertNotNull(root.findViewById(R.id.tv_header_title))
+        assertNotNull(root.findViewById(R.id.tv_more_options_button))
+        assertNotNull(root.findViewById(R.id.tv_tab_record))
+        assertNotNull(root.findViewById(R.id.tv_tab_library))
+        assertNotNull(root.findViewById(R.id.tv_record_button))
+        assertNotNull(root.findViewById(R.id.tv_pause_resume_button))
+        assertNotNull(root.findViewById(R.id.tv_save_button))
+        assertNotNull(root.findViewById(R.id.tv_discard_button))
+    }
+
+    @Test
+    fun `tv dpad flow auto-selects tabs focuses pause on record start and navigates save header more options`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.POST_NOTIFICATIONS
+        )
+        val status = androidx.compose.runtime.mutableStateOf(RecorderStatus.IDLE)
+        val tvRefs = com.android.abdullah.voicerecorder.mp3.ui.components.TvNavFocusRefs()
+
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                val state = LiveRecordingState(status = status.value)
+                androidx.compose.foundation.layout.Column {
+                    RecordScreen(
+                        liveState = state,
+                        draftTitle = "",
+                        onDraftTitleChange = {},
+                        onStartRecording = { status.value = RecorderStatus.RECORDING },
+                        onPauseRecording = { status.value = RecorderStatus.PAUSED },
+                        onResumeRecording = { status.value = RecorderStatus.RECORDING },
+                        onStopAndSave = { status.value = RecorderStatus.IDLE },
+                        onDiscard = { status.value = RecorderStatus.IDLE },
+                        isTv = true,
+                        tvRefs = tvRefs
+                    )
+                }
+            }
+        }
+
+        composeRule.runOnIdle { tvRefs.recordButton.requestFocus() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("primary_record_button").assertIsFocused()
+
+        // Pressing OK (DirectionCenter / Enter) starts recording -> Pause auto-focused in same spot
+        composeRule.onNodeWithTag("primary_record_button").performKeyInput {
+            pressKey(Key.DirectionCenter)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pause").assertIsDisplayed()
+        composeRule.onNodeWithTag("primary_record_button").assertIsFocused()
+
+        // Pressing OK on Pause switches to Resume and keeps focus
+        composeRule.onNodeWithTag("primary_record_button").performKeyInput {
+            pressKey(Key.DirectionCenter)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Resume").assertIsDisplayed()
+        composeRule.onNodeWithTag("primary_record_button").assertIsFocused()
+
+        // Pressing Right moves focus from Pause/Resume to Save
+        composeRule.onNodeWithTag("primary_record_button").performKeyInput {
+            pressKey(Key.DirectionRight)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("stop_save_button").assertIsFocused()
+    }
+
+    @Test
+    fun `tv app shell auto-selects tabs on focus jumps down to record and handles header to more options`() {
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                VoiceRecorderApp(isTv = true)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // TV starts focused on Record tab -> pressing Down jumps straight to Record button
+        composeRule.onNodeWithTag("nav_record_tab").assertIsFocused()
+        composeRule.onNodeWithTag("nav_record_tab").performKeyInput {
+            pressKey(Key.DirectionDown)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("primary_record_button").assertIsFocused()
+
+        // Pressing Left from Record focuses Voice Recorder header; Right from header focuses More Options
+        composeRule.onNodeWithTag("primary_record_button").performKeyInput {
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("app_header_title").assertIsFocused()
+
+        composeRule.onNodeWithTag("app_header_title").performKeyInput {
+            pressKey(Key.DirectionRight)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("more_options_button").assertIsFocused()
+
+        // Down from More Options focuses Recordings tab and auto-selects Library without pressing OK
+        composeRule.onNodeWithTag("more_options_button").performKeyInput {
+            pressKey(Key.DirectionDown)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_library_tab").assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithTag("library_search_input").assertIsDisplayed()
+
+        // Left returns focus to Record tab and auto-selects Record without pressing OK
+        composeRule.onNodeWithTag("nav_library_tab").performKeyInput {
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_record_tab").assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithTag("primary_record_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `tv library playback supports media keys and left right skip`() {
+        val sample = com.android.abdullah.voicerecorder.mp3.model.Mp3Recording(
+            id = "rec_1",
+            displayName = "TV_Memo",
+            fileName = "TV_Memo.mp3",
+            filePath = "/tmp/TV_Memo.mp3",
+            durationMs = 60_000L,
+            sizeBytes = 512_000L,
+            createdAtMillis = 1_700_000_000_000L,
+            storageLocation = StorageLocation.SD_CARD
+        )
+        var toggledCount = 0
+        val skippedDeltas = mutableListOf<Long>()
+
+        val firstPlayFocus = androidx.compose.ui.focus.FocusRequester()
+
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                com.android.abdullah.voicerecorder.mp3.ui.screens.LibraryScreen(
+                    recordings = listOf(sample),
+                    searchQuery = "",
+                    sortOrder = com.android.abdullah.voicerecorder.mp3.model.SortOrder.NEWEST,
+                    playbackState = com.android.abdullah.voicerecorder.mp3.model.PlaybackState(
+                        activeRecordingId = sample.id,
+                        isPlaying = true,
+                        positionMs = 15_000L,
+                        durationMs = 60_000L
+                    ),
+                    onSearchQueryChange = {},
+                    onSortOrderChange = {},
+                    onTogglePlay = { toggledCount++ },
+                    onSeekTo = {},
+                    onSkipBy = { skippedDeltas.add(it) },
+                    onCycleSpeed = {},
+                    onRename = { _, _ -> },
+                    onShare = {},
+                    onExport = {},
+                    onDelete = {},
+                    isTv = true,
+                    tvFirstTargetFocusRequester = firstPlayFocus
+                )
+            }
+        }
+
+        composeRule.runOnIdle { firstPlayFocus.requestFocus() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("play_button_TV_Memo.mp3").assertIsFocused().performKeyInput {
+            pressKey(Key.MediaPlayPause)
+            pressKey(Key.DirectionDown)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("playback_slider_TV_Memo.mp3").assertIsFocused().performKeyInput {
+            pressKey(Key.DirectionRight)
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, toggledCount)
+        assertEquals(listOf(10_000L, -10_000L), skippedDeltas)
+    }
+
+    @Test
+    fun `tv settings display usb drive wording when removable drive is selected`() {
+        composeRule.setContent {
+            VoiceRecorderTheme {
+                SettingsScreen(
+                    appTheme = AppThemeMode.DARK,
+                    qualityConfig = RecordingQualityConfig(),
+                    storageLocation = StorageLocation.SD_CARD,
+                    hasSdCard = true,
+                    onThemeSelected = {},
+                    onOpenQualitySettings = {},
+                    onOpenGitHubSource = {},
+                    onSwitchToSdCard = {},
+                    onSwitchToInternalStorage = {},
+                    onBack = {},
+                    isTv = true
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_storage_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("USB Drive").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_recording_format_option").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("MP3 (LAME) — Automatic on USB Drive").assertIsDisplayed()
+    }
+
+    @Test
+    fun `split update manifest json isolates 64bit and 32bit download streams`() {
+        val combinedManifest = """
+            {
+              "schema_version": 2,
+              "tag_name": "v2.0.3",
+              "release_name": "Voice Recorder v2.0.3",
+              "version_name": "2.0.3",
+              "version_code": 17,
+              "release_notes": "Split OTA release",
+              "variants": {
+                "64bit": {
+                  "variant_id": "64bit",
+                  "apk_asset_name": "voice-recorder-v2.0.3-64bit-release.apk",
+                  "apk_download_url": "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v2.0.3/voice-recorder-v2.0.3-64bit-release.apk",
+                  "apk_size_bytes": 12345678
+                },
+                "32bit": {
+                  "variant_id": "32bit",
+                  "apk_asset_name": "voice-recorder-v2.0.3-32bit-release.apk",
+                  "apk_download_url": "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v2.0.3/voice-recorder-v2.0.3-32bit-release.apk",
+                  "apk_size_bytes": 11223344
+                }
+              }
+            }
+        """.trimIndent()
+
+        val release64 = GitHubUpdateRepository.parseUpdateManifestJson(
+            combinedManifest,
+            com.android.abdullah.voicerecorder.mp3.model.ApkVariant.BIT_64
+        )
+        val release32 = GitHubUpdateRepository.parseUpdateManifestJson(
+            combinedManifest,
+            com.android.abdullah.voicerecorder.mp3.model.ApkVariant.BIT_32
+        )
+        assertEquals("voice-recorder-v2.0.3-64bit-release.apk", release64?.apkAssetName)
+        assertEquals("64bit", release64?.variantId)
+        assertEquals("voice-recorder-v2.0.3-32bit-release.apk", release32?.apkAssetName)
+        assertEquals("32bit", release32?.variantId)
+
+        val stream64Manifest = """
+            {
+              "schema_version": 2,
+              "tag_name": "v2.0.3",
+              "version_name": "2.0.3",
+              "version_code": 17,
+              "variant_id": "64bit",
+              "apk_asset_name": "voice-recorder-v2.0.3-64bit-release.apk",
+              "apk_download_url": "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v2.0.3/voice-recorder-v2.0.3-64bit-release.apk",
+              "apk_size_bytes": 12345678
+            }
+        """.trimIndent()
+        assertEquals(
+            "voice-recorder-v2.0.3-64bit-release.apk",
+            GitHubUpdateRepository.parseUpdateManifestJson(
+                stream64Manifest,
+                com.android.abdullah.voicerecorder.mp3.model.ApkVariant.BIT_64
+            )?.apkAssetName
+        )
+        assertNull(
+            GitHubUpdateRepository.parseUpdateManifestJson(
+                stream64Manifest,
+                com.android.abdullah.voicerecorder.mp3.model.ApkVariant.BIT_32
+            )
+        )
     }
 }
 

@@ -2,6 +2,13 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [2.0.2] - 2026-12-12 (Version Code 16)
+
+### Added
+- **ABI-Split Release APKs (`64bit` & `32bit`) with Isolated Update Streams:** Split release packaging into smaller **64-bit** (`arm64-v8a` + `x86_64`) and **32-bit** (`armeabi-v7a` + `x86`) APKs with dedicated `update-manifest-64bit.json` and `update-manifest-32bit.json` feeds and strict variant verification inside the APK updater so devices always receive updates matching their installed variant.
+- **Android TV Support & Remote D-Pad Navigation:** Added Android TV Leanback launcher & banner support (`tv_banner.xml`), `res/layout-television/tv_recording_layout.xml`, crisp focus highlights across all screens, auto-selecting top **Record / Recordings** tabs on D-pad focus, instant `Down → Record → Pause (auto-focused) → Resume → Right → Save → Up → Header → Right → More Options` remote navigation, and hardware media key / Left-Right `-10s`/`+10s` playback control.
+- **Android TV USB Flash Drive Support:** Added USB pen drive detection, TV-specific **USB Drive** labels & prompts, direct directory fallback on Android TV ROMs, and automatic `.mp3` recording on connected USB drives (`.m4a` on Internal Storage).
+
 ## [2.0.1] - 2026-12-10 (Version Code 15)
 
 ### Improved

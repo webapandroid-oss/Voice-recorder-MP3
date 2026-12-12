@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.SdCard
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -85,6 +86,7 @@ import com.android.abdullah.voicerecorder.mp3.model.RecordingAudioSettings
 import com.android.abdullah.voicerecorder.mp3.model.RecordingMicMode
 import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
+import com.android.abdullah.voicerecorder.mp3.ui.components.tvFocusHighlight
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -106,6 +108,7 @@ fun SettingsScreen(
     onSwitchToSdCard: () -> Unit,
     onSwitchToInternalStorage: () -> Unit,
     onBack: () -> Unit,
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var showThemeDialog by rememberSaveable { mutableStateOf(false) }
@@ -129,7 +132,9 @@ fun SettingsScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.testTag("settings_back_button")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                            .testTag("settings_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -174,7 +179,9 @@ fun SettingsScreen(
                         ),
                         trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         onClick = { showThemeDialog = true },
-                        modifier = Modifier.testTag("settings_theme_option")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_theme_option")
                     )
                 }
 
@@ -192,19 +199,29 @@ fun SettingsScreen(
                         subtitle = "${qualityConfig.bitrate.label} · ${qualityConfig.sampleRate.label} · ${qualityConfig.channelMode.label}",
                         trailingIcon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         onClick = onOpenQualitySettings,
-                        modifier = Modifier.testTag("settings_quality_option")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_quality_option")
                     )
 
                     SettingsSectionDivider()
 
                     val isSdCard = hasSdCard && storageLocation == StorageLocation.SD_CARD
                     SettingsRowItem(
-                        icon = if (isSdCard) Icons.Outlined.SdCard else Icons.Outlined.PhoneAndroid,
+                        icon = when {
+                            isSdCard && isTv -> Icons.Outlined.Usb
+                            isSdCard -> Icons.Outlined.SdCard
+                            else -> Icons.Outlined.PhoneAndroid
+                        },
                         iconTint = MaterialTheme.colorScheme.secondary,
                         iconContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f),
                         title = stringResource(R.string.settings_storage_title),
                         subtitle = stringResource(
-                            if (isSdCard) R.string.storage_sd_card_label else R.string.storage_internal_label
+                            when {
+                                isSdCard && isTv -> R.string.storage_usb_drive_label
+                                isSdCard -> R.string.storage_sd_card_label
+                                else -> R.string.storage_internal_label
+                            }
                         ),
                         trailingIcon = if (hasSdCard) Icons.AutoMirrored.Filled.KeyboardArrowRight else null,
                         onClick = if (hasSdCard) {
@@ -212,7 +229,9 @@ fun SettingsScreen(
                         } else {
                             null
                         },
-                        modifier = Modifier.testTag("settings_storage_option")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv && hasSdCard, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_storage_option")
                     )
 
                     SettingsSectionDivider()
@@ -223,7 +242,11 @@ fun SettingsScreen(
                         iconContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
                         title = stringResource(R.string.settings_recording_format_title),
                         subtitle = stringResource(
-                            if (isSdCard) R.string.recording_format_sd_mp3 else R.string.recording_format_internal_m4a
+                            when {
+                                isSdCard && isTv -> R.string.recording_format_usb_mp3
+                                isSdCard -> R.string.recording_format_sd_mp3
+                                else -> R.string.recording_format_internal_m4a
+                            }
                         ),
                         trailingIcon = null,
                         onClick = null,
@@ -245,7 +268,9 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_noise_reduction_subtitle),
                         checked = audioSettings.noiseReductionEnabled,
                         onCheckedChange = onNoiseReductionChanged,
-                        rowModifier = Modifier.testTag("settings_noise_reduction_row"),
+                        rowModifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_noise_reduction_row"),
                         switchTag = "settings_noise_reduction_switch"
                     )
 
@@ -259,7 +284,9 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_noise_cancelling_subtitle),
                         checked = audioSettings.noiseCancellingEnabled,
                         onCheckedChange = onNoiseCancellingChanged,
-                        rowModifier = Modifier.testTag("settings_noise_cancelling_row"),
+                        rowModifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_noise_cancelling_row"),
                         switchTag = "settings_noise_cancelling_switch"
                     )
                 }
@@ -278,7 +305,9 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_talkback_pause_subtitle),
                         checked = audioSettings.pauseOnTalkBackSpeech,
                         onCheckedChange = onPauseOnTalkBackSpeechChanged,
-                        rowModifier = Modifier.testTag("settings_talkback_pause_row"),
+                        rowModifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_talkback_pause_row"),
                         switchTag = "settings_talkback_pause_switch"
                     )
                 }
@@ -305,7 +334,9 @@ fun SettingsScreen(
                                 ),
                                 trailingIcon = Icons.Filled.ArrowDropDown,
                                 onClick = { micModeMenuExpanded = true },
-                                modifier = Modifier.testTag("settings_mic_mode_option")
+                                modifier = Modifier
+                                    .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                                    .testTag("settings_mic_mode_option")
                             )
                             DropdownMenu(
                                 expanded = micModeMenuExpanded,
@@ -380,7 +411,9 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_github_subtitle),
                         trailingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
                         onClick = onOpenGitHubSource,
-                        modifier = Modifier.testTag("settings_github_option")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(16.dp))
+                            .testTag("settings_github_option")
                     )
                 }
 

@@ -69,6 +69,8 @@ import com.android.abdullah.voicerecorder.mp3.ui.components.MarkdownViewer
 import com.android.abdullah.voicerecorder.mp3.ui.theme.AmberMeter
 import com.android.abdullah.voicerecorder.mp3.ui.theme.CyanAccent
 import com.android.abdullah.voicerecorder.mp3.ui.theme.EmeraldClean
+import androidx.compose.foundation.shape.CircleShape
+import com.android.abdullah.voicerecorder.mp3.ui.components.tvFocusHighlight
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
 import kotlin.math.roundToInt
 
@@ -84,6 +86,7 @@ fun UpdateScreen(
     onInstallNow: () -> Unit,
     onRequestUnknownSourcePermission: () -> Unit,
     onRefreshInstallPermission: () -> Unit,
+    isTv: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -117,7 +120,9 @@ fun UpdateScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.testTag("update_back_button")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                            .testTag("update_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -132,7 +137,9 @@ fun UpdateScreen(
                     ) {
                         IconButton(
                             onClick = onCheckAgain,
-                            modifier = Modifier.testTag("update_refresh_button")
+                            modifier = Modifier
+                                .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                                .testTag("update_refresh_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Refresh,
@@ -170,6 +177,7 @@ fun UpdateScreen(
                     is UpdateUiState.UpToDate -> {
                         UpToDateCard(
                             currentVersion = updateState.currentVersion,
+                            isTv = isTv,
                             onCheckAgain = onCheckAgain,
                             onBack = onBack
                         )
@@ -180,6 +188,7 @@ fun UpdateScreen(
                             currentVersion = updateState.currentVersion,
                             release = updateState.release,
                             updateState = updateState,
+                            isTv = isTv,
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
@@ -194,6 +203,7 @@ fun UpdateScreen(
                             currentVersion = updateState.currentVersion,
                             release = updateState.release,
                             updateState = updateState,
+                            isTv = isTv,
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
@@ -208,6 +218,7 @@ fun UpdateScreen(
                             currentVersion = updateState.currentVersion,
                             release = updateState.release,
                             updateState = updateState,
+                            isTv = isTv,
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
@@ -222,6 +233,7 @@ fun UpdateScreen(
                             currentVersion = updateState.currentVersion,
                             release = updateState.release,
                             updateState = updateState,
+                            isTv = isTv,
                             onDownloadUpdate = onDownloadUpdate,
                             onCancelDownload = onCancelDownload,
                             onInstallNow = onInstallNow,
@@ -237,6 +249,7 @@ fun UpdateScreen(
                                 currentVersion = updateState.currentVersion,
                                 release = updateState.release,
                                 updateState = updateState,
+                                isTv = isTv,
                                 onDownloadUpdate = onDownloadUpdate,
                                 onCancelDownload = onCancelDownload,
                                 onInstallNow = onInstallNow,
@@ -247,6 +260,7 @@ fun UpdateScreen(
                         } else {
                             UpdateErrorCard(
                                 message = updateState.message,
+                                isTv = isTv,
                                 onCheckAgain = onCheckAgain,
                                 onBack = onBack
                             )
@@ -290,6 +304,7 @@ private fun CheckingUpdatesCard() {
 @Composable
 private fun UpToDateCard(
     currentVersion: String,
+    isTv: Boolean,
     onCheckAgain: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -342,6 +357,7 @@ private fun UpToDateCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                 ) {
                     Text(stringResource(R.string.update_close_button))
                 }
@@ -350,6 +366,7 @@ private fun UpToDateCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                         .testTag("update_check_again_button")
                 ) {
                     Text(stringResource(R.string.update_retry_button))
@@ -362,6 +379,7 @@ private fun UpToDateCard(
 @Composable
 private fun UpdateErrorCard(
     message: String,
+    isTv: Boolean,
     onCheckAgain: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -398,6 +416,7 @@ private fun UpdateErrorCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                 ) {
                     Text(stringResource(R.string.update_close_button))
                 }
@@ -406,6 +425,7 @@ private fun UpdateErrorCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                 ) {
                     Text(stringResource(R.string.update_retry_button))
                 }
@@ -419,6 +439,7 @@ private fun ReleaseUpdateContent(
     currentVersion: String,
     release: GitHubReleaseInfo,
     updateState: UpdateUiState,
+    isTv: Boolean,
     onDownloadUpdate: () -> Unit,
     onCancelDownload: () -> Unit,
     onInstallNow: () -> Unit,
@@ -742,6 +763,7 @@ private fun ReleaseUpdateContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                             .testTag("update_cancel_button")
                     ) {
                         Text(stringResource(R.string.update_cancel_download))
@@ -759,6 +781,7 @@ private fun ReleaseUpdateContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 50.dp)
+                                .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                                 .testTag("update_primary_action_button")
                         ) {
                             Icon(
@@ -778,6 +801,7 @@ private fun ReleaseUpdateContent(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
+                                .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                                 .testTag("update_later_button")
                         ) {
                             Text(stringResource(R.string.update_later_button))
@@ -792,6 +816,7 @@ private fun ReleaseUpdateContent(
                                 modifier = Modifier
                                     .weight(0.95f)
                                     .heightIn(min = 50.dp)
+                                    .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                                     .testTag("update_later_button")
                             ) {
                                 Text(
@@ -809,6 +834,7 @@ private fun ReleaseUpdateContent(
                                 modifier = Modifier
                                     .weight(1.25f)
                                     .heightIn(min = 50.dp)
+                                    .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                                     .testTag("update_primary_action_button")
                             ) {
                                 Icon(
@@ -881,6 +907,7 @@ private fun ReleaseUpdateContent(
                             modifier = Modifier
                                 .weight(0.95f)
                                 .heightIn(min = 50.dp)
+                                .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                                 .testTag("update_later_button")
                         ) {
                             Text(
@@ -898,6 +925,7 @@ private fun ReleaseUpdateContent(
                             modifier = Modifier
                                 .weight(1.35f)
                                 .heightIn(min = 50.dp)
+                                .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                                 .testTag("update_primary_action_button")
                         ) {
                             Icon(

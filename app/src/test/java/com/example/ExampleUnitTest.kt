@@ -3,6 +3,9 @@ package com.android.abdullah.voicerecorder.mp3
 import com.android.abdullah.voicerecorder.mp3.audio.DualMicInterviewMixer
 import com.android.abdullah.voicerecorder.mp3.audio.FfmpegMp3Native
 import com.android.abdullah.voicerecorder.mp3.audio.Mp3Encoder
+import com.android.abdullah.voicerecorder.mp3.data.GitHubUpdateRepository
+import com.android.abdullah.voicerecorder.mp3.data.ParsedApkAsset
+import com.android.abdullah.voicerecorder.mp3.model.ApkVariant
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Bitrate
 import com.android.abdullah.voicerecorder.mp3.model.Mp3ChannelMode
 import com.android.abdullah.voicerecorder.mp3.model.Mp3SampleRate
@@ -11,6 +14,7 @@ import com.android.abdullah.voicerecorder.mp3.model.RecordingQualityConfig
 import com.android.abdullah.voicerecorder.mp3.model.StorageLocation
 import com.android.abdullah.voicerecorder.mp3.ui.components.formatMarkdownAsPlainText
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -117,6 +121,56 @@ class Mp3EncoderTest {
             )
         }
         assertTrue(mixer.secondaryStreamSilent)
+    }
+
+    @Test
+    fun `apk variant asset selection and manifest parsing never cross-match 64bit and 32bit`() {
+        val asset64 = ParsedApkAsset(
+            name = "voice-recorder-v2.0.2-64bit-release.apk",
+            downloadUrl = "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v2.0.2/voice-recorder-v2.0.2-64bit-release.apk",
+            sizeBytes = 12_000_000L
+        )
+        val asset32 = ParsedApkAsset(
+            name = "voice-recorder-v2.0.2-32bit-release.apk",
+            downloadUrl = "https://github.com/webapandroid-oss/Voice-recorder-MP3/releases/download/v2.0.2/voice-recorder-v2.0.2-32bit-release.apk",
+            sizeBytes = 11_000_000L
+        )
+
+        assertEquals(ApkVariant.BIT_64, GitHubUpdateRepository.detectAssetVariant(asset64.name))
+        assertEquals(ApkVariant.BIT_32, GitHubUpdateRepository.detectAssetVariant(asset32.name))
+
+        assertEquals(
+            asset64,
+            GitHubUpdateRepository.selectBestApkAsset(listOf(asset32, asset64), ApkVariant.BIT_64)
+        )
+        assertEquals(
+            asset32,
+            GitHubUpdateRepository.selectBestApkAsset(listOf(asset32, asset64), ApkVariant.BIT_32)
+        )
+        // Only 32bit asset available for a 64bit build -> must return null instead of mismatching
+        assertNull(
+            GitHubUpdateRepository.selectBestApkAsset(listOf(asset32), ApkVariant.BIT_64)
+        )
+        assertNull(
+            GitHubUpdateRepository.selectBestApkAsset(listOf(asset64), ApkVariant.BIT_32)
+        )
+
+        assertEquals(
+            ApkVariant.BIT_64,
+            GitHubUpdateRepository.resolveApkVariant(
+                assetMarker = "64bit",
+                bundledAbis = setOf("armeabi-v7a"),
+                processIs64Bit = false
+            )
+        )
+        assertEquals(
+            ApkVariant.BIT_32,
+            GitHubUpdateRepository.resolveApkVariant(
+                assetMarker = null,
+                bundledAbis = setOf("armeabi-v7a", "x86"),
+                processIs64Bit = false
+            )
+        )
     }
 
     @Test

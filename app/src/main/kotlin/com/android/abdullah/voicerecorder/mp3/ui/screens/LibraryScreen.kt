@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forward10
@@ -66,6 +69,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -75,6 +86,7 @@ import com.android.abdullah.voicerecorder.mp3.R
 import com.android.abdullah.voicerecorder.mp3.model.Mp3Recording
 import com.android.abdullah.voicerecorder.mp3.model.PlaybackState
 import com.android.abdullah.voicerecorder.mp3.model.SortOrder
+import com.android.abdullah.voicerecorder.mp3.ui.components.tvFocusHighlight
 import com.android.abdullah.voicerecorder.mp3.util.FormatUtils
 
 @Composable
@@ -96,6 +108,9 @@ fun LibraryScreen(
     onDelete: (Mp3Recording) -> Unit,
     onConvertToMp3: (() -> Unit)? = null,
     onGoToRecord: (() -> Unit)? = null,
+    isTv: Boolean = false,
+    tvFirstTargetFocusRequester: FocusRequester? = null,
+    tvUpToTabFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     var recordingToRename by remember { mutableStateOf<Mp3Recording?>(null) }
@@ -104,6 +119,43 @@ fun LibraryScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+                if (isTv && keyEvent.type == KeyEventType.KeyDown) {
+                    val activeRecording = recordings.firstOrNull { it.id == playbackState.activeRecordingId }
+                        ?: recordings.firstOrNull()
+                    when (keyEvent.key) {
+                        Key.MediaPlayPause,
+                        Key.MediaPlay,
+                        Key.MediaPause -> {
+                            if (activeRecording != null) {
+                                onTogglePlay(activeRecording)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Key.MediaRewind -> {
+                            if (playbackState.activeRecordingId != null) {
+                                onSkipBy(-10_000L)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Key.MediaFastForward -> {
+                            if (playbackState.activeRecordingId != null) {
+                                onSkipBy(10_000L)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
             .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -152,6 +204,28 @@ fun LibraryScreen(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .let { base ->
+                        if (isTv) {
+                            base
+                                .tvFocusHighlight(enabled = true, shape = MaterialTheme.shapes.medium)
+                                .let { withUp ->
+                                    if (tvUpToTabFocusRequester != null) {
+                                        withUp.focusProperties { up = tvUpToTabFocusRequester }
+                                    } else {
+                                        withUp
+                                    }
+                                }
+                                .let { withEntry ->
+                                    if (recordings.isEmpty() && searchQuery.isNotBlank() && tvFirstTargetFocusRequester != null) {
+                                        withEntry.focusRequester(tvFirstTargetFocusRequester)
+                                    } else {
+                                        withEntry
+                                    }
+                                }
+                        } else {
+                            base
+                        }
+                    }
                     .testTag("library_search_input")
             )
 
@@ -179,7 +253,9 @@ fun LibraryScreen(
                                 selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                             ),
-                            modifier = Modifier.testTag("sort_${order.name.lowercase()}")
+                            modifier = Modifier
+                                .tvFocusHighlight(enabled = isTv, shape = RoundedCornerShape(10.dp))
+                                .testTag("sort_${order.name.lowercase()}")
                         )
                     }
                 }
@@ -188,7 +264,9 @@ fun LibraryScreen(
                         onClick = onConvertToMp3,
                         enabled = !isConvertingMp3,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("convert_to_mp3_button")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                            .testTag("convert_to_mp3_button")
                     ) {
                         if (isConvertingMp3) {
                             CircularProgressIndicator(
@@ -216,6 +294,9 @@ fun LibraryScreen(
                     hasSearchFilter = searchQuery.isNotBlank(),
                     onClearSearch = { onSearchQueryChange("") },
                     onGoToRecord = onGoToRecord,
+                    isTv = isTv,
+                    tvEntryFocusRequester = tvFirstTargetFocusRequester,
+                    tvUpFocusRequester = tvUpToTabFocusRequester,
                     modifier = Modifier.weight(1f)
                 )
             } else {
@@ -226,15 +307,17 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
-                    items(
+                    itemsIndexed(
                         items = recordings,
-                        key = { it.id }
-                    ) { recording ->
+                        key = { _, rec -> rec.id }
+                    ) { index, recording ->
                         val isActive = playbackState.activeRecordingId == recording.id
                         RecordingItemCard(
                             recording = recording,
                             isActive = isActive,
                             playbackState = playbackState,
+                            isTv = isTv,
+                            tvPlayButtonFocusRequester = if (index == 0) tvFirstTargetFocusRequester else null,
                             onTogglePlay = { onTogglePlay(recording) },
                             onSeekTo = onSeekTo,
                             onSkipBy = onSkipBy,
@@ -304,6 +387,8 @@ private fun RecordingItemCard(
     recording: Mp3Recording,
     isActive: Boolean,
     playbackState: PlaybackState,
+    isTv: Boolean,
+    tvPlayButtonFocusRequester: FocusRequester?,
     onTogglePlay: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSkipBy: (Long) -> Unit,
@@ -337,6 +422,18 @@ private fun RecordingItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val playButtonModifier = Modifier
+                    .size(48.dp)
+                    .let { base ->
+                        if (tvPlayButtonFocusRequester != null) {
+                            base.focusRequester(tvPlayButtonFocusRequester)
+                        } else {
+                            base
+                        }
+                    }
+                    .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                    .testTag("play_button_${recording.fileName}")
+
                 if (isActive && playbackState.isPlaying) {
                     FilledIconButton(
                         onClick = onTogglePlay,
@@ -344,9 +441,7 @@ private fun RecordingItemCard(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("play_button_${recording.fileName}")
+                        modifier = playButtonModifier
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Pause,
@@ -356,9 +451,7 @@ private fun RecordingItemCard(
                 } else {
                     FilledTonalIconButton(
                         onClick = onTogglePlay,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("play_button_${recording.fileName}")
+                        modifier = playButtonModifier
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PlayArrow,
@@ -389,7 +482,9 @@ private fun RecordingItemCard(
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
-                        modifier = Modifier.testTag("menu_button_${recording.fileName}")
+                        modifier = Modifier
+                            .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                            .testTag("menu_button_${recording.fileName}")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
@@ -475,6 +570,31 @@ private fun RecordingItemCard(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .let { base ->
+                                if (isTv) {
+                                    base
+                                        .tvFocusHighlight(enabled = true, shape = RoundedCornerShape(10.dp))
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.type == KeyEventType.KeyDown) {
+                                                when (ev.key) {
+                                                    Key.DirectionLeft -> {
+                                                        onSkipBy(-10_000L)
+                                                        true
+                                                    }
+                                                    Key.DirectionRight -> {
+                                                        onSkipBy(10_000L)
+                                                        true
+                                                    }
+                                                    else -> false
+                                                }
+                                            } else {
+                                                false
+                                            }
+                                        }
+                                } else {
+                                    base
+                                }
+                            }
                             .testTag("playback_slider_${recording.fileName}")
                     )
 
@@ -495,7 +615,9 @@ private fun RecordingItemCard(
                         ) {
                             IconButton(
                                 onClick = { onSkipBy(-10_000L) },
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Replay10,
@@ -506,7 +628,9 @@ private fun RecordingItemCard(
                             FilledTonalButton(
                                 onClick = onCycleSpeed,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                modifier = Modifier.testTag("speed_button")
+                                modifier = Modifier
+                                    .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                                    .testTag("speed_button")
                             ) {
                                 Text(
                                     text = "${playbackState.speed}x",
@@ -516,7 +640,9 @@ private fun RecordingItemCard(
 
                             IconButton(
                                 onClick = { onSkipBy(10_000L) },
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusHighlight(enabled = isTv, shape = CircleShape)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Forward10,
@@ -542,6 +668,9 @@ private fun EmptyLibraryState(
     hasSearchFilter: Boolean,
     onClearSearch: () -> Unit,
     onGoToRecord: (() -> Unit)?,
+    isTv: Boolean = false,
+    tvEntryFocusRequester: FocusRequester? = null,
+    tvUpFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -568,7 +697,23 @@ private fun EmptyLibraryState(
                 Spacer(modifier = Modifier.height(16.dp))
                 Button(
                     onClick = onGoToRecord,
-                    modifier = Modifier.testTag("empty_go_record_button")
+                    modifier = Modifier
+                        .let { base ->
+                            if (isTv && tvEntryFocusRequester != null) {
+                                base.focusRequester(tvEntryFocusRequester)
+                            } else {
+                                base
+                            }
+                        }
+                        .let { withUp ->
+                            if (isTv && tvUpFocusRequester != null) {
+                                withUp.focusProperties { up = tvUpFocusRequester }
+                            } else {
+                                withUp
+                            }
+                        }
+                        .tvFocusHighlight(enabled = isTv, shape = CircleShape)
+                        .testTag("empty_go_record_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Mic,
@@ -592,7 +737,10 @@ private fun EmptyLibraryState(
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(modifier = Modifier.height(6.dp))
-            TextButton(onClick = onClearSearch) {
+            TextButton(
+                onClick = onClearSearch,
+                modifier = Modifier.tvFocusHighlight(enabled = isTv, shape = CircleShape)
+            ) {
                 Text("Clear")
             }
         }

@@ -153,11 +153,11 @@ class GitHubUpdateRepository(private val context: Context) {
         return try {
             val pkgInfo = getPackageInfoCompat(context.packageName, 0)
             InstalledVersionInfo(
-                versionName = pkgInfo?.versionName ?: "2.0.2",
-                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 16L
+                versionName = pkgInfo?.versionName ?: "2.0.3",
+                versionCode = pkgInfo?.let { PackageInfoCompat.getLongVersionCode(it) } ?: 17L
             )
         } catch (_: Exception) {
-            InstalledVersionInfo(versionName = "2.0.2", versionCode = 16L)
+            InstalledVersionInfo(versionName = "2.0.3", versionCode = 17L)
         }
     }
 
@@ -1412,13 +1412,22 @@ class GitHubUpdateRepository(private val context: Context) {
 
         private fun htmlToReadableText(rawHtml: String): String {
             if (rawHtml.isBlank()) return ""
+            val structuredHtml = rawHtml
+                .replace(Regex("(?i)<br\\s*/?>"), "\n")
+                .replace(Regex("(?i)<h[1-6][^>]*>(.*?)</h[1-6]>", RegexOption.DOT_MATCHES_ALL)) { m ->
+                    "\n## ${m.groupValues[1].trim()}\n"
+                }
+                .replace(Regex("(?i)<li[^>]*>(.*?)</li>", RegexOption.DOT_MATCHES_ALL)) { m ->
+                    "\n- ${m.groupValues[1].trim()}\n"
+                }
             val plain = try {
-                HtmlCompat.fromHtml(rawHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString()
+                HtmlCompat.fromHtml(
+                    structuredHtml.replace("\n", "<br/>"),
+                    HtmlCompat.FROM_HTML_MODE_COMPACT
+                ).toString()
             } catch (_: Throwable) {
-                rawHtml
-                    .replace(Regex("(?i)<br\\s*/?>"), "\n")
+                structuredHtml
                     .replace(Regex("(?i)</(p|div|li|h[1-6]|tr)>"), "\n")
-                    .replace(Regex("(?i)<li[^>]*>"), "- ")
                     .replace(Regex("<[^>]+>"), "")
             }
             return plain

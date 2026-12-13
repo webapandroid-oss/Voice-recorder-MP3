@@ -78,10 +78,33 @@ class Mp3EncoderTest {
         assertFalse(formatted.contains("**"))
         assertFalse(formatted.contains("`"))
         assertFalse(formatted.contains("|"))
-        assertTrue(formatted.contains("Voice Recorder v2.0.1"))
-        assertTrue(formatted.contains("- Improved Interview Mode with DualMic"))
-        assertTrue(formatted.contains("Internal, M4A"))
-        assertTrue(formatted.contains("SD Card, MP3"))
+        assertTrue(formatted.contains("Voice Recorder v2.0.1."))
+        assertTrue(formatted.contains("- Improved Interview Mode with DualMic."))
+        assertTrue(formatted.contains("Internal, M4A."))
+        assertTrue(formatted.contains("SD Card, MP3."))
+    }
+
+    @Test
+    fun `continuous release notes without newlines or periods get split and punctuated for TTS`() {
+        val continuousEnglish =
+            "Voice Recorder v2.0.3 - Added TalkBack friendly headings - Fixed long Google TTS pauses in release notes - Improved formatting for every line"
+        val formattedEn = formatMarkdownAsPlainText(continuousEnglish)
+        val enLines = formattedEn.lines().filter { it.isNotBlank() }
+        assertTrue("Expected multiple lines, got: $formattedEn", enLines.size >= 4)
+        assertTrue(enLines.all { it.endsWith(".") })
+
+        val longCommaParagraph =
+            "Added smooth playback controls with instant seeking, improved external SD card detection on older devices, refined dual microphone noise reduction filters, updated release notes formatting for screen readers"
+        val formattedParagraph = formatMarkdownAsPlainText(longCommaParagraph)
+        val paraLines = formattedParagraph.lines().filter { it.isNotBlank() }
+        assertTrue("Expected long comma run-on text to split into multiple lines: $formattedParagraph", paraLines.size >= 2)
+        assertTrue(paraLines.all { it.endsWith(".") })
+
+        val bengaliText = "## নতুন আপডেট\n- টকব্যাক পড়ার গতি উন্নত করা হয়েছে\n- ড্যাশ এবং কমা যুক্ত লাইন সুন্দরভাবে ভাগ করা হয়েছে"
+        val formattedBn = formatMarkdownAsPlainText(bengaliText)
+        val bnLines = formattedBn.lines().filter { it.isNotBlank() }
+        assertEquals(3, bnLines.size)
+        assertTrue(bnLines.all { it.endsWith("।") })
     }
 
     @Test

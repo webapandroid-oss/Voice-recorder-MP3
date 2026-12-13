@@ -2,6 +2,12 @@
 
 All notable changes to Voice Recorder will be documented in this file.
 
+## [2.0.3] - 2026-12-13 (Version Code 17)
+
+### Fixed
+- **TalkBack & Google TTS Release Notes Viewer Fix:** Upgraded `MarkdownViewer` to split continuous or unpunctuated release notes into structured headings, bullet items, and readable sentences with proper newlines and terminal punctuation (periods and dari) rendered as individual accessible text blocks, eliminating long Google TTS buffering pauses while improving visual readability.
+- **Structured Atom Feed Fallback Formatting:** Preserved headings and list item boundaries when converting HTML release notes from fallback feeds.
+
 ## [2.0.2] - 2026-12-12 (Version Code 16)
 
 ### Added

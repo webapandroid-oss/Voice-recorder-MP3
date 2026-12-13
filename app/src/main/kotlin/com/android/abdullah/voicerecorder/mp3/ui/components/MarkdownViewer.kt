@@ -1,11 +1,19 @@
 package com.android.abdullah.voicerecorder.mp3.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.text.HtmlCompat
 
@@ -14,14 +22,106 @@ fun MarkdownViewer(
     markdown: String,
     modifier: Modifier = Modifier
 ) {
-    val plainText = remember(markdown) { formatMarkdownAsPlainText(markdown) }
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
 
-    Text(
-        text = plainText,
-        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.fillMaxWidth()
-    )
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        blocks.forEachIndexed { index, block ->
+            when (block) {
+                is MarkdownBlock.Heading -> {
+                    val topPad = if (index == 0) 0.dp else 8.dp
+                    Text(
+                        text = block.text,
+                        style = if (block.level <= 2) {
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 22.sp
+                            )
+                        } else {
+                            MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 20.sp
+                            )
+                        },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = topPad)
+                            .semantics { heading() }
+                    )
+                }
+
+                is MarkdownBlock.BulletItem -> {
+                    val prefix = if (block.indentLevel > 0) "  ".repeat(block.indentLevel) else ""
+                    Text(
+                        text = "$prefix- ${block.text}",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = (block.indentLevel * 12).dp)
+                    )
+                }
+
+                is MarkdownBlock.OrderedItem -> {
+                    val prefix = if (block.indentLevel > 0) "  ".repeat(block.indentLevel) else ""
+                    Text(
+                        text = "$prefix${block.number}. ${block.text}",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = (block.indentLevel * 12).dp)
+                    )
+                }
+
+                is MarkdownBlock.Quote -> {
+                    Text(
+                        text = block.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp)
+                    )
+                }
+
+                is MarkdownBlock.CodeLine -> {
+                    Text(
+                        text = block.text,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 20.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 8.dp)
+                    )
+                }
+
+                is MarkdownBlock.Paragraph -> {
+                    Text(
+                        text = block.text,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal sealed interface MarkdownBlock {
+    data class Heading(val text: String, val level: Int) : MarkdownBlock
+    data class BulletItem(val text: String, val indentLevel: Int) : MarkdownBlock
+    data class OrderedItem(val number: String, val text: String, val indentLevel: Int) : MarkdownBlock
+    data class Quote(val text: String) : MarkdownBlock
+    data class CodeLine(val text: String) : MarkdownBlock
+    data class Paragraph(val text: String) : MarkdownBlock
 }
 
 private val HEADING_REGEX = Regex("""^\s{0,3}(#{1,6})\s*(.+?)\s*#*\s*$""")
@@ -30,17 +130,69 @@ private val TABLE_DIVIDER_REGEX = Regex("""^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?:\s
 private val BULLET_REGEX = Regex("""^(\s*)(?:[-*+\u2022\u25E6])\s+(.*)$""")
 private val ORDERED_REGEX = Regex("""^(\s*)(\d+)[.)]\s+(.*)$""")
 private val QUOTE_REGEX = Regex("""^\s{0,3}>\s?(.*)$""")
+private val INLINE_HEADING_REGEX = Regex("""([^\n])\s+(#{1,6}\s+)""")
+private val INLINE_BULLET_DOT_REGEX = Regex("""\s*[•\u25E6]\s+""")
+private val SENTENCE_SPLIT_REGEX = Regex("""(?<=[.!?।])\s+(?=[\p{L}\p{N}-])""")
+private val BENGALI_CHAR_REGEX = Regex("""[\u0980-\u09FF]""")
+private val TERMINAL_PUNCTUATION = setOf('.', '!', '?', '।', '…', ':', ';')
 private val HTML_TAG_REGEX = Regex(
     """</?(?:h[1-6]|p|div|br|ul|ol|li|strong|b|em|i|code|pre|a|hr|blockquote|span|table|tr|td|th)\b[^>]*>""",
     RegexOption.IGNORE_CASE
 )
 
 internal fun formatMarkdownAsPlainText(raw: String): String {
-    if (raw.isBlank()) return ""
+    val blocks = parseMarkdownBlocks(raw)
+    if (blocks.isEmpty()) return ""
 
-    val normalized = normalizeHtmlForPlainText(raw)
+    val out = mutableListOf<String>()
+    var prevWasList = false
+
+    for (block in blocks) {
+        val isList = block is MarkdownBlock.BulletItem || block is MarkdownBlock.OrderedItem
+        val formattedLine = when (block) {
+            is MarkdownBlock.Heading -> {
+                if (out.isNotEmpty() && out.last().isNotEmpty()) {
+                    out.add("")
+                }
+                block.text
+            }
+
+            is MarkdownBlock.BulletItem -> {
+                if (out.isNotEmpty() && !prevWasList && out.last().isNotEmpty()) {
+                    out.add("")
+                }
+                "${"  ".repeat(block.indentLevel)}- ${block.text}"
+            }
+
+            is MarkdownBlock.OrderedItem -> {
+                if (out.isNotEmpty() && !prevWasList && out.last().isNotEmpty()) {
+                    out.add("")
+                }
+                "${"  ".repeat(block.indentLevel)}${block.number}. ${block.text}"
+            }
+
+            is MarkdownBlock.Quote -> block.text
+            is MarkdownBlock.CodeLine -> block.text
+            is MarkdownBlock.Paragraph -> {
+                if (out.isNotEmpty() && prevWasList && out.last().isNotEmpty()) {
+                    out.add("")
+                }
+                block.text
+            }
+        }
+        out.add(formattedLine)
+        prevWasList = isList
+    }
+
+    return out.joinToString("\n")
+}
+
+internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
+    if (raw.isBlank()) return emptyList()
+
+    val normalized = normalizeContinuousText(normalizeHtmlForPlainText(raw))
     val lines = normalized.lines()
-    val outLines = mutableListOf<String>()
+    val blocks = mutableListOf<MarkdownBlock>()
     var inCodeFence = false
 
     for (rawLine in lines) {
@@ -52,14 +204,11 @@ internal fun formatMarkdownAsPlainText(raw: String): String {
         }
 
         if (trimmed.isEmpty()) {
-            if (outLines.isNotEmpty() && outLines.last().isNotEmpty()) {
-                outLines.add("")
-            }
             continue
         }
 
         if (inCodeFence) {
-            outLines.add(rawLine.trimEnd())
+            blocks.add(MarkdownBlock.CodeLine(rawLine.trimEnd()))
             continue
         }
 
@@ -68,49 +217,68 @@ internal fun formatMarkdownAsPlainText(raw: String): String {
             continue
         }
 
-        // Headings: strip all # symbols and render as clean standalone title lines
+        // Headings: strip all # symbols, render as standalone heading with terminal punctuation for TTS
         HEADING_REGEX.matchEntire(rawLine)?.let { match ->
+            val level = match.groupValues[1].length
             val headingText = stripInlineMarkdown(match.groupValues[2]).trim()
             if (headingText.isNotEmpty()) {
-                if (outLines.isNotEmpty() && outLines.last().isNotEmpty()) {
-                    outLines.add("")
-                }
-                outLines.add(headingText)
+                blocks.add(
+                    MarkdownBlock.Heading(
+                        text = ensureTerminalPunctuation(headingText),
+                        level = level
+                    )
+                )
             }
             continue
         }
 
-        // Blockquotes: drop leading >
+        // Blockquotes: drop leading > and split into punctuated readable sentences
         QUOTE_REGEX.matchEntire(rawLine)?.let { match ->
             val quoteText = stripInlineMarkdown(match.groupValues[1]).trim()
             if (quoteText.isNotEmpty()) {
-                outLines.add(quoteText)
+                splitForSpeechReadability(quoteText).forEach { sentence ->
+                    blocks.add(MarkdownBlock.Quote(sentence))
+                }
             }
             continue
         }
 
-        // Bullet lists -> consistent clean '-' dash format
+        // Bullet lists -> consistent '-' dash items ending cleanly with period/dari
         BULLET_REGEX.matchEntire(rawLine)?.let { match ->
-            val indentPrefix = if (match.groupValues[1].length >= 2) "  " else ""
+            val indentLevel = if (match.groupValues[1].length >= 2) 1 else 0
             val itemText = stripInlineMarkdown(match.groupValues[2]).trim()
             if (itemText.isNotEmpty()) {
-                outLines.add("$indentPrefix- $itemText")
+                val segments = splitContinuousRunOnLine(itemText, allowShortCommaSplit = false)
+                segments.forEach { segment ->
+                    blocks.add(
+                        MarkdownBlock.BulletItem(
+                            text = ensureTerminalPunctuation(segment),
+                            indentLevel = indentLevel
+                        )
+                    )
+                }
             }
             continue
         }
 
-        // Ordered lists -> clean '1. ...' format
+        // Ordered lists -> clean '1. ...' items ending cleanly with period/dari
         ORDERED_REGEX.matchEntire(rawLine)?.let { match ->
-            val indentPrefix = if (match.groupValues[1].length >= 2) "  " else ""
+            val indentLevel = if (match.groupValues[1].length >= 2) 1 else 0
             val num = match.groupValues[2]
             val itemText = stripInlineMarkdown(match.groupValues[3]).trim()
             if (itemText.isNotEmpty()) {
-                outLines.add("$indentPrefix$num. $itemText")
+                blocks.add(
+                    MarkdownBlock.OrderedItem(
+                        number = num,
+                        text = ensureTerminalPunctuation(itemText),
+                        indentLevel = indentLevel
+                    )
+                )
             }
             continue
         }
 
-        // Pipe-delimited Markdown table rows -> comma-separated plain text
+        // Pipe-delimited Markdown table rows -> comma-separated plain text with terminal punctuation
         if (trimmed.contains('|') && (trimmed.startsWith('|') || trimmed.count { it == '|' } >= 2)) {
             val cells = trimmed
                 .trim('|')
@@ -118,25 +286,199 @@ internal fun formatMarkdownAsPlainText(raw: String): String {
                 .map { stripInlineMarkdown(it).trim() }
                 .filter { it.isNotEmpty() }
             if (cells.isNotEmpty()) {
-                outLines.add(cells.joinToString(", "))
+                blocks.add(
+                    MarkdownBlock.Paragraph(
+                        ensureTerminalPunctuation(cells.joinToString(", "))
+                    )
+                )
             }
             continue
         }
 
         val cleaned = stripInlineMarkdown(trimmed).trim()
         if (cleaned.isNotEmpty()) {
-            outLines.add(cleaned)
+            splitForSpeechReadability(cleaned).forEach { sentence ->
+                blocks.add(MarkdownBlock.Paragraph(sentence))
+            }
         }
     }
 
-    while (outLines.isNotEmpty() && outLines.first().isEmpty()) {
-        outLines.removeAt(0)
-    }
-    while (outLines.isNotEmpty() && outLines.last().isEmpty()) {
-        outLines.removeAt(outLines.lastIndex)
+    return blocks
+}
+
+private fun normalizeContinuousText(input: String): String {
+    var text = input
+
+    // Unescape literal \n / \r\n sequences when release notes arrive single-line escaped
+    if (!text.contains('\n') && text.contains("\\n")) {
+        text = text.replace("\\r\\n", "\n").replace("\\n", "\n")
     }
 
-    return outLines.joinToString("\n")
+    // Separate inline markdown headings onto their own lines
+    text = INLINE_HEADING_REGEX.replace(text) { m ->
+        "${m.groupValues[1]}\n${m.groupValues[2]}"
+    }
+
+    // Separate inline bullet dots (• or ◦) onto their own markdown bullet lines
+    if (INLINE_BULLET_DOT_REGEX.containsMatchIn(text)) {
+        text = text.lines().joinToString("\n") { line ->
+            val trimmed = line.trim()
+            if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+                line
+            } else if (INLINE_BULLET_DOT_REGEX.containsMatchIn(line)) {
+                val parts = line.split(INLINE_BULLET_DOT_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+                if (parts.size >= 2) {
+                    parts.mapIndexed { idx, part ->
+                        if (idx == 0 && !line.trimStart().startsWith("•") && !line.trimStart().startsWith("\u25E6")) {
+                            part
+                        } else {
+                            "- $part"
+                        }
+                    }.joinToString("\n")
+                } else {
+                    line
+                }
+            } else {
+                line
+            }
+        }
+    }
+
+    // If a plain line packs multiple dash-separated clauses ("Item A - Item B - Item C"),
+    // break it into individual bullet lines so TalkBack/TTS never receives a giant run-on line.
+    return text.lines().joinToString("\n") { line ->
+        val trimmed = line.trim()
+        val isMarkdownStructured = trimmed.startsWith("#") ||
+            trimmed.startsWith(">") ||
+            trimmed.startsWith("```") ||
+            trimmed.startsWith("~~~") ||
+            trimmed.startsWith("|") ||
+            BULLET_REGEX.matches(line) ||
+            ORDERED_REGEX.matches(line)
+
+        if (isMarkdownStructured) {
+            line
+        } else {
+            val dashParts = splitOnSpacedDashes(trimmed)
+            if (dashParts.size >= 3) {
+                dashParts.joinToString("\n") { "- $it" }
+            } else {
+                line
+            }
+        }
+    }
+}
+
+private fun splitOnSpacedDashes(line: String): List<String> {
+    if (!line.contains(" - ") && !line.contains(" — ") && !line.contains(" – ")) {
+        return listOf(line)
+    }
+    return line.split(Regex("""\s+[-\u2013\u2014]\s+"""))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+}
+
+private fun splitForSpeechReadability(text: String): List<String> {
+    // First break at genuine sentence boundaries (.!?। followed by whitespace + start token)
+    val sentenceParts = text.split(SENTENCE_SPLIT_REGEX)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+    val result = mutableListOf<String>()
+    for (part in sentenceParts) {
+        val subParts = splitContinuousRunOnLine(part, allowShortCommaSplit = true)
+        for (sub in subParts) {
+            val punctuated = ensureTerminalPunctuation(sub)
+            if (punctuated.isNotEmpty()) {
+                result.add(punctuated)
+            }
+        }
+    }
+    return result
+}
+
+private fun splitContinuousRunOnLine(text: String, allowShortCommaSplit: Boolean): List<String> {
+    val trimmed = text.trim()
+    if (trimmed.length <= 105) {
+        return listOf(trimmed)
+    }
+
+    // Check if the long run-on line uses spaced dashes (e.g., "Added A — Fixed B — Updated C")
+    val dashParts = splitOnSpacedDashes(trimmed)
+    if (dashParts.size >= 2 && dashParts.all { it.length >= 8 }) {
+        return dashParts.flatMap { splitLongCommaClause(it, allowShortCommaSplit) }
+    }
+
+    return splitLongCommaClause(trimmed, allowShortCommaSplit)
+}
+
+private fun splitLongCommaClause(text: String, allowCommaSplit: Boolean): List<String> {
+    val trimmed = text.trim()
+    if (trimmed.length <= 115) return listOf(trimmed)
+
+    // Prefer splitting at semicolons first
+    if (trimmed.contains("; ")) {
+        val semiParts = trimmed.split("; ").map { it.trim() }.filter { it.isNotEmpty() }
+        if (semiParts.size >= 2) {
+            return semiParts.flatMap { splitLongCommaClause(it, allowCommaSplit) }
+        }
+    }
+
+    if (!allowCommaSplit) return listOf(trimmed)
+
+    // Split overly long comma-only run-on text (>115 chars without sentence punctuation)
+    // into breathable TTS-sized chunks around ~75-110 chars.
+    val chunks = mutableListOf<String>()
+    var remaining = trimmed
+    while (remaining.length > 115) {
+        var splitIdx = -1
+        for (i in 65 until minOf(115, remaining.length - 12)) {
+            if (remaining[i] == ',' && i + 1 < remaining.length && remaining[i + 1] == ' ') {
+                val prevIsDigit = i > 0 && remaining[i - 1].isDigit()
+                val nextIsDigit = i + 2 < remaining.length && remaining[i + 2].isDigit()
+                if (!prevIsDigit || !nextIsDigit) {
+                    splitIdx = i
+                }
+            }
+        }
+        if (splitIdx == -1) {
+            // Look slightly further if no comma found in 65..115
+            val nextComma = remaining.indexOf(", ", startIndex = 50)
+            if (nextComma != -1 && nextComma < remaining.length - 12) {
+                splitIdx = nextComma
+            }
+        }
+        if (splitIdx == -1) break
+
+        val head = remaining.substring(0, splitIdx).trim()
+        if (head.isNotEmpty()) {
+            chunks.add(head)
+        }
+        remaining = remaining.substring(splitIdx + 2).trim()
+    }
+    if (remaining.isNotEmpty()) {
+        chunks.add(remaining)
+    }
+    return chunks.ifEmpty { listOf(trimmed) }
+}
+
+internal fun ensureTerminalPunctuation(raw: String): String {
+    var trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+
+    // Replace trailing dangling comma/dash with a proper sentence stop
+    while (trimmed.isNotEmpty() && trimmed.last() in setOf(',', '-', '\u2013', '\u2014')) {
+        trimmed = trimmed.dropLast(1).trimEnd()
+    }
+    if (trimmed.isEmpty()) return ""
+
+    val lastChar = trimmed.last()
+    if (lastChar in TERMINAL_PUNCTUATION) {
+        return trimmed
+    }
+
+    val stopMark = if (BENGALI_CHAR_REGEX.containsMatchIn(trimmed)) '।' else '.'
+    return "$trimmed$stopMark"
 }
 
 private fun normalizeHtmlForPlainText(raw: String): String {
@@ -148,10 +490,10 @@ private fun normalizeHtmlForPlainText(raw: String): String {
         .replace(Regex("""(?i)<br\s*/?>"""), "\n")
         .replace(Regex("""(?i)<hr\s*/?>"""), "\n")
         .replace(Regex("""(?i)<h[1-6][^>]*>(.*?)</h[1-6]>""", RegexOption.DOT_MATCHES_ALL)) { m ->
-            "\n${m.groupValues[1].trim()}\n"
+            "\n## ${m.groupValues[1].trim()}\n"
         }
         .replace(Regex("""(?i)<pre[^>]*><code[^>]*>(.*?)</code></pre>""", RegexOption.DOT_MATCHES_ALL)) { m ->
-            "\n${m.groupValues[1].trim()}\n"
+            "\n```\n${m.groupValues[1].trim()}\n```\n"
         }
         .replace(Regex("""(?i)<code[^>]*>(.*?)</code>""", RegexOption.DOT_MATCHES_ALL)) { m ->
             m.groupValues[1]

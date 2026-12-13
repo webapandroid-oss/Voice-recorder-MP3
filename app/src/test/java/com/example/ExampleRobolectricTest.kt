@@ -88,9 +88,9 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `app version is 2_0_2 with versionCode 16`() {
-        assertEquals(16, BuildConfig.VERSION_CODE)
-        assertEquals("2.0.2", BuildConfig.VERSION_NAME)
+    fun `app version is 2_0_3 with versionCode 17`() {
+        assertEquals(17, BuildConfig.VERSION_CODE)
+        assertEquals("2.0.3", BuildConfig.VERSION_NAME)
     }
 
     @Test
@@ -314,10 +314,13 @@ class ExampleRobolectricTest {
         composeRule.onNodeWithText("Version 1.0.7").assertIsDisplayed()
         composeRule.onNodeWithText("Current: Version 1.0.6.2").assertIsDisplayed()
 
-        // Release notes rendered inside single plain-text node without raw ##, ---, **, *, or backticks
+        // Release notes rendered as separate accessible blocks with punctuation without raw ##, ---, **, *, or backticks
         composeRule.onNodeWithTag("update_release_notes_body").assertIsDisplayed()
-        composeRule.onNodeWithText("What is new", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("- Improved update flow with MarkdownViewer", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("What is new.")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule.onNodeWithText("- Improved update flow with MarkdownViewer.").assertIsDisplayed()
+        composeRule.onNodeWithText("- Fixed TalkBack reading.").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("##", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("---", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("**update flow**", substring = true).assertDoesNotExist()
